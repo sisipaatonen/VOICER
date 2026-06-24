@@ -1,0 +1,24 @@
+# Build / generated output
+/build/
+/dist/
+/.render-cache/
+/.tmp/
+/logs/
+
+# Trained voice models — not distributed; train your own
+/models/*
+!/models/README.md
+
+# Python runtime / RVC bridge artifacts
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# macOS
+.DS_Store
+
+# Local tooling / editor config
+.claude/
+.idea/
+.vscode/

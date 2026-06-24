@@ -1,0 +1,16 @@
+{
+  "presets": [
+    {
+      "name": "Nekochu",
+      "license": "Apache-2.0 (as listed on source page)",
+      "source": "https://huggingface.co/sesame/csm-1b-Koreans/blob/main/RVC_MODEL.md",
+      "notes": "RVC model files are listed on the page. Export/convert to ONNX before loading into this AU plugin."
+    },
+    {
+      "name": "TLME Voice Models",
+      "license": "MIT (as listed on source page)",
+      "source": "https://huggingface.co/rvc-models/TLME_RVC_Voice_Models",
+      "notes": "Collection of community RVC models. Verify permission for commercial use per model card before distribution."
+    }
+  ]
+}
