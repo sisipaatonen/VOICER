@@ -66,7 +66,8 @@ jobs:
 
   plugin:
     name: Plugin and Model Maker
-    runs-on: macos-15
+    # Builds for both processors. GitHub often has no Apple Silicon Mac free.
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -113,7 +114,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [arm64, x86_64]
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 40
     env:
       HAS_CERTIFICATES: ${{ secrets.APPLE_CERTIFICATES_P12 != '' }}
