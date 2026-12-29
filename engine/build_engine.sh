@@ -13,7 +13,7 @@ ROOT="$(cd "${HERE}/.." && pwd)"
 OUT="${1:-${ROOT}/build/engine}"
 
 PYTHON_VERSION="3.11.15"
-RVC_CLI_COMMIT="1e57f1e7ace007c0164f7e33417301dfde2bb417"
+RVC_CLI_COMMIT="e57f1e7ace007c0164f7e33417301dfde2bb417d"
 MODELS_URL="https://huggingface.co/IAHispano/Applio/resolve/main/Resources"
 
 [[ "$(uname -s)" == "Darwin" ]] || { echo "The engine has to be built on macOS." >&2; exit 1; }
