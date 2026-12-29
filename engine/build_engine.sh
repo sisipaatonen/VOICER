@@ -39,6 +39,14 @@ echo "==> Packages"
 uv pip install --python "${PY}" --require-hashes --link-mode copy \
   -r "${HERE}/requirements-${ARCH}.lock"
 
+# The OpenMP library in torch 2.7.0 for Apple Silicon is built for macOS 14, although
+# the rest of torch runs on macOS 11. scikit-learn has the same library for macOS 11.
+if [[ "${ARCH}" == arm64 ]]; then
+  SITE="$("${PY}" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+  [[ -f "${SITE}/torch/lib/libomp.dylib" ]] || { echo "torch has no libomp.dylib to replace" >&2; exit 1; }
+  cp -f "${SITE}/sklearn/.dylibs/libomp.dylib" "${SITE}/torch/lib/libomp.dylib"
+fi
+
 echo "==> rvc-cli"
 git init -q "${WORK}/rvc-cli"
 git -C "${WORK}/rvc-cli" fetch -q --depth 1 https://github.com/blaisewf/rvc-cli.git "${RVC_CLI_COMMIT}"
