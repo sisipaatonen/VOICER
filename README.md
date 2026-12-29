@@ -87,3 +87,6 @@ the Developer ID Application and Installer certificates), `APPLE_CERTIFICATES_PA
 You can use VOICER for commercial work. The voice engine is
 [Applio](https://github.com/IAHispano/Applio), which has the MIT license.
 [THIRD_PARTY.md](THIRD_PARTY.md) lists everything VOICER contains.
+
+The owner of the STIG voice allows you to use it in music, including music you release and
+sell.
