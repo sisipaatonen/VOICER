@@ -130,8 +130,12 @@ jobs:
         run: |
           mkdir -p voices
           gh release download voices --pattern "*.pth" --dir voices || echo "::warning::No voices attached to the release 'voices'"
+          # STIG_V1.pth appears in the plugin as STIG. A later version replaces it.
+          for file in voices/*_V[0-9].pth voices/*_V[0-9][0-9].pth; do
+            if [[ -f "$file" ]]; then mv "$file" "${file%_V*}.pth"; fi
+          done
           if [[ "$GITHUB_REF" == refs/tags/* && ! -s voices/STIG.pth ]]; then
-            echo "::error::A release has to include STIG.pth. Attach it to the release with the tag 'voices'."
+            echo "::error::A release has to include STIG. Attach STIG.pth or STIG_V1.pth to the release with the tag 'voices'."
             exit 1
           fi
 
