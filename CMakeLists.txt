@@ -43,11 +43,9 @@ juce_add_binary_data(VoicerResources SOURCES
   resources/fonts/GeistMono-Medium.ttf
   resources/fonts/GeistMono-SemiBold.ttf
   resources/icons/arrow-clockwise.svg
+  resources/icons/arrow-counter-clockwise.svg
   resources/icons/caret-down.svg
-  resources/icons/caret-left.svg
-  resources/icons/caret-right.svg
   resources/icons/microphone.svg
-  resources/icons/plus.svg
   resources/icons/record.svg
   resources/icons/stop.svg
   resources/icons/trash.svg
@@ -82,6 +80,7 @@ juce_generate_juce_header(VoicerRVC)
 target_sources(VoicerRVC PRIVATE
   src/ModelEngine.cpp
   src/PluginEditor.cpp
+  src/TimelineDisplay.cpp
   src/PluginProcessor.cpp
   src/RvcPthEngine.cpp
   src/VoiceLibrary.cpp

@@ -21,19 +21,35 @@ Audio Unit -liitännäisiä tukevan musiikkiohjelman, kuten Logic Pron tai Garag
 
 ## Käyttö
 
-1. Valitse ääni painikkeilla **Previous** ja **Next** tai napsauta äänen nimeä.
-2. Paina **Record**, soita kohta musiikkiohjelmassa ja pysäytä toisto.
-3. Odota muunnosta. Ensimmäinen muunnos asennuksen jälkeen kestää pisimpään.
-4. Soita sama kohta uudelleen, niin kuulet uuden äänen.
+VOICER on tehty kahteen työhön:
 
-**Redo** muuntaa viimeisen oton uudelleen, kun olet vaihtanut ääntä. **Clear** poistaa
-muunnetut otot, ja raita soi taas alkuperäisenä.
+- **Laulun korjaaminen.** Laula väärä sana tai huono kohta itse, ja VOICER muuntaa sen
+  artistin ääneksi.
+- **Demon tekeminen.** Laula koko kappale itse ja kuuntele, miltä se kuulostaa sen artistin
+  äänellä, jolle tarjoat kappaletta.
+
+Molempiin tarvitset artistin äänimallin ja artistin luvan.
+
+1. Lisää VOICER raidalle, jolle laulat, ja valitse ääni **Voice**-painikkeesta. Raidalla on
+   aina yksi ääni. Lisää duettoa ja taustalauluja varten oma VOICER jokaiselle raidalle.
+2. Paina **Record**, käynnistä toisto hieman ennen kohtaa ja laula. Pysäytä toisto, kun kohta
+   on valmis. VOICER leikkaa hiljaisuuden alusta ja lopusta.
+3. Odota muunnosta. Ensimmäinen muunnos asennuksen jälkeen kestää pisimpään.
+4. Soita kohta uudelleen, niin kuulet uuden äänen.
+
+Näyttö kulkee toiston mukana. Kirkkaat kohdat on muunnettu, ja himmeät kohdat soivat
+alkuperäisinä. Alareunan kapea palkki näyttää koko raidan ja kaikki sen otot.
+
+- **Laula kohta uudelleen**, jos otto ei onnistunut. Uusi otto korvaa vanhan.
+- **Poista otto** napsauttamalla sitä ja painamalla **Remove**.
+- **Undo** kumoaa viimeisen muutoksen.
+- **Vaihda ääni**, niin VOICER muuntaa kaikki raidan otot uudella äänellä.
 
 ### Lisää ääni
 
-**Add voice** tuo minkä tahansa RVC-äänen eli `.pth`-tiedoston. **Make voice** avaa Model
-Makerin, joka opettaa uuden äänen kansiollisesta äänitteitä. Paras tulos syntyy, kun
-kansiossa on vähintään kymmenen minuuttia yhden ihmisen puhtaita äänitteitä.
+Paina **Voice**. **Make a voice** avaa Model Makerin, joka opettaa uuden äänen kansiollisesta
+äänitteitä. Paras tulos syntyy, kun kansiossa on vähintään kymmenen minuuttia yhden ihmisen
+puhtaita äänitteitä. **Add a voice file** tuo valmiin RVC-äänen eli `.pth`-tiedoston.
 
 Äänimalli jäljittelee tiettyä ihmistä. Käytä vain äänitteitä, joihin sinulla on oikeus, ja
 kysy lupa ennen kuin teet tai jaat mallin toisen ihmisen äänestä.

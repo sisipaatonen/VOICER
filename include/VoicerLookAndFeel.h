@@ -32,18 +32,23 @@ void drawIcon(juce::Graphics&, const juce::String& name, juce::Rectangle<float> 
 void drawBody(juce::Graphics&, juce::Rectangle<int> bounds);
 void drawScreen(juce::Graphics&, juce::Rectangle<float> bounds);
 
-// A square key with an icon and a small label.
+// The key itself, without a label. Returns the area of its top.
+juce::Rectangle<float> drawKeyCap(juce::Graphics&, const juce::Button&, bool isMain, bool isOver, bool isDown);
+
+// A key with an icon and a small label.
 class Key final : public juce::Button
 {
 public:
     Key(const juce::String& iconName, const juce::String& label, bool isMain = false);
 
     void setFace(const juce::String& iconName, const juce::String& label);
+    void setLarge(bool shouldBeLarge) { large = shouldBeLarge; }    // the label goes beside the icon
     void paintButton(juce::Graphics&, bool isOver, bool isDown) override;
 
 private:
     juce::String icon;
     bool main;
+    bool large = false;
 };
 
 class LookAndFeel final : public juce::LookAndFeel_V4

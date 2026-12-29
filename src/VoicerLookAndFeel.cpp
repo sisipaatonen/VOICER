@@ -82,6 +82,24 @@ void drawScreen(juce::Graphics& g, juce::Rectangle<float> bounds)
     g.fillRoundedRectangle(bounds, corner);
 }
 
+juce::Rectangle<float> drawKeyCap(juce::Graphics& g, const juce::Button& button, bool isMain, bool isOver, bool isDown)
+{
+    const auto face = isMain ? colour::accent : colour::key;
+    const auto travel = 4.0f;
+    const auto area = button.getLocalBounds().toFloat().reduced(1.0f, 0.0f);
+    const auto cap = area.withTrimmedBottom(travel).translated(0.0f, isDown ? travel * 0.7f : 0.0f);
+
+    // Side of the key, visible below the cap until it is pressed.
+    g.setColour(isMain ? colour::accent.darker(0.55f) : colour::bodyLine.darker(0.18f));
+    g.fillRoundedRectangle(area.withTrimmedTop(travel), corner);
+
+    g.setColour(button.isEnabled() ? (isOver && ! isDown ? face.brighter(0.08f) : face)
+                                   : face.interpolatedWith(colour::body, 0.55f));
+    g.fillRoundedRectangle(cap, corner);
+    drawFocus(g, button, cap);
+    return cap;
+}
+
 //==============================================================================
 Key::Key(const juce::String& iconName, const juce::String& label, bool isMain)
     : Button(label), icon(iconName), main(isMain)
@@ -102,20 +120,18 @@ void Key::setFace(const juce::String& iconName, const juce::String& label)
 
 void Key::paintButton(juce::Graphics& g, bool isOver, bool isDown)
 {
-    const auto enabled = isEnabled();
-    const auto face = main ? colour::accent : colour::key;
-    const auto travel = 4.0f;
-    const auto area = getLocalBounds().toFloat().reduced(1.0f, 0.0f);
-    const auto cap = area.withTrimmedBottom(travel).translated(0.0f, isDown ? travel * 0.7f : 0.0f);
+    const auto cap = drawKeyCap(g, *this, main, isOver, isDown);
+    const auto shade = isEnabled() ? colour::ink : colour::inkSoft.withAlpha(0.75f);
+    if (large)
+    {
+        auto row = cap.reduced(20.0f, 0.0f);
+        drawIcon(g, icon, row.removeFromLeft(34.0f).withSizeKeepingCentre(34.0f, 34.0f), shade);
+        g.setFont(sans(21.0f, true));
+        g.setColour(shade);
+        g.drawText(getButtonText(), row.withTrimmedLeft(12.0f), juce::Justification::centredLeft, false);
+        return;
+    }
 
-    // Side of the key, visible below the cap until it is pressed.
-    g.setColour(main ? colour::accent.darker(0.55f) : colour::bodyLine.darker(0.18f));
-    g.fillRoundedRectangle(area.withTrimmedTop(travel), corner);
-
-    g.setColour(enabled ? (isOver && ! isDown ? face.brighter(0.08f) : face) : face.interpolatedWith(colour::body, 0.55f));
-    g.fillRoundedRectangle(cap, corner);
-
-    const auto shade = enabled ? colour::ink : colour::inkSoft.withAlpha(0.75f);
     auto content = cap.reduced(8.5f, 9.0f);
     const auto label = content.removeFromBottom(15.0f);
 
@@ -123,8 +139,6 @@ void Key::paintButton(juce::Graphics& g, bool isOver, bool isDown)
     g.setFont(sans(12.0f));
     g.setColour(shade);
     g.drawText(getButtonText(), label, juce::Justification::bottomLeft, false);
-
-    drawFocus(g, *this, cap);
 }
 
 //==============================================================================

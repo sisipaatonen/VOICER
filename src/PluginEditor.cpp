@@ -1,5 +1,7 @@
 #include "PluginEditor.h"
 #include "VoicerPaths.h"
+#include <algorithm>
+#include <cmath>
 
 namespace ui = voicer::ui;
 namespace colour = voicer::ui::colour;
@@ -7,25 +9,24 @@ namespace colour = voicer::ui::colour;
 namespace
 {
 constexpr int kMargin = 20;
-constexpr int kKey = 83;
 constexpr int kGap = 8;
-constexpr int kColumns = 8;
 constexpr int kTop = 50;
-constexpr int kScreenHeight = 212;
-constexpr int kKeysTop = kTop + kScreenHeight + 14;
-constexpr int kWidth = 2 * kMargin + kColumns * kKey + (kColumns - 1) * kGap;
-constexpr int kHeight = kKeysTop + kKey + kMargin;
-constexpr int kFramesPerSecond = 24;
-
-int spanWidth(int columns)
-{
-    return columns * kKey + (columns - 1) * kGap;
-}
+constexpr int kWidth = 760;
+constexpr int kDisplayHeight = 256;
+constexpr int kKeysTop = kTop + kDisplayHeight + 12;
+constexpr int kKeyHeight = 76;
+constexpr int kVoiceKeyWidth = 252;
+constexpr int kHeight = kKeysTop + kKeyHeight + kMargin - 2;
 
 juce::String clock(double seconds)
 {
-    const auto total = juce::jmax(0, static_cast<int>(seconds));
+    const auto total = juce::jmax(0, juce::roundToInt(std::floor(seconds)));
     return juce::String(total / 60) + ":" + juce::String(total % 60).paddedLeft('0', 2);
+}
+
+juce::String lengthOf(double seconds)
+{
+    return seconds < 60.0 ? juce::String(seconds, 1) + " seconds" : clock(seconds);
 }
 } // namespace
 
@@ -34,31 +35,19 @@ VoicerRVCAudioProcessorEditor::VoicerRVCAudioProcessorEditor(VoicerRVCAudioProce
 {
     setLookAndFeel(&lookAndFeel);
 
-    addAndMakeVisible(screen);
-
-    for (auto* key : { &previousKey, &nextKey, &recordKey, &againKey, &clearKey, &addKey, &makerKey })
-        addAndMakeVisible(key);
+    recordKey.setLarge(true);
+    addAndMakeVisible(display);
+    addAndMakeVisible(recordKey);
+    addAndMakeVisible(voiceKey);
     addAndMakeVisible(copyLogButton);
 
-    previousKey.onClick = [this] { stepVoice(-1); };
-    nextKey.onClick = [this] { stepVoice(1); };
     recordKey.onClick = [this] { audio.toggleRecording(); };
-    againKey.onClick = [this] { audio.convertAgain(); };
-    clearKey.onClick = [this] { confirmClear(); };
-    addKey.onClick = [this] { chooseVoiceFile(); };
-    makerKey.onClick = [this] { openModelMaker(); };
+    voiceKey.onClick = [this] { showVoiceMenu(); };
     copyLogButton.onClick = [this] { copyLog(); };
 
-    againKey.setTooltip("Converts the last take again with the current voice.");
-    clearKey.setTooltip("Removes every converted take from this track.");
-    addKey.setTooltip("Adds an RVC voice (.pth) from your Mac.");
-    makerKey.setTooltip("Opens Model Maker, where you train a voice from recordings.");
-    copyLogButton.setTooltip("Copies the details we need to find a problem.");
-
-    refreshVoices();
-    refreshKeys();
     setSize(kWidth, kHeight);
-    startTimerHz(kFramesPerSecond);
+    refresh();
+    startTimerHz(24);
 }
 
 VoicerRVCAudioProcessorEditor::~VoicerRVCAudioProcessorEditor()
@@ -83,21 +72,11 @@ void VoicerRVCAudioProcessorEditor::paint(juce::Graphics& g)
 void VoicerRVCAudioProcessorEditor::resized()
 {
     copyLogButton.setBounds(kWidth - kMargin - 76, 13, 76, 26);
-    screen.setBounds(kMargin, kTop, spanWidth(kColumns), kScreenHeight);
+    display.setBounds(kMargin, kTop, kWidth - 2 * kMargin, kDisplayHeight);
 
-    auto x = kMargin;
-    const auto placeKey = [&x] (juce::Component& key, int columns)
-    {
-        key.setBounds(x, kKeysTop, spanWidth(columns), kKey);
-        x += spanWidth(columns) + kGap;
-    };
-    placeKey(previousKey, 1);
-    placeKey(nextKey, 1);
-    placeKey(recordKey, 2);
-    placeKey(againKey, 1);
-    placeKey(clearKey, 1);
-    placeKey(addKey, 1);
-    placeKey(makerKey, 1);
+    auto keys = juce::Rectangle<int>(kMargin, kKeysTop, kWidth - 2 * kMargin, kKeyHeight);
+    voiceKey.setBounds(keys.removeFromRight(kVoiceKeyWidth));
+    recordKey.setBounds(keys.withTrimmedRight(kGap));
 }
 
 //==============================================================================
@@ -105,11 +84,38 @@ void VoicerRVCAudioProcessorEditor::resized()
 
 void VoicerRVCAudioProcessorEditor::timerCallback()
 {
-    if (++ticks % kFramesPerSecond == 0)
-        refreshVoices();
+    refresh();
 
-    refreshKeys();
-    screen.repaint();
+    // Scrolling needs more frames than waiting does.
+    const auto interval = audio.isPlaying() ? 1000 / 60 : 1000 / 24;
+    if (getTimerInterval() != interval)
+        startTimer(interval);
+}
+
+void VoicerRVCAudioProcessorEditor::refresh()
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    if (voices.empty() || now - lastVoiceCheck > 1000)
+    {
+        lastVoiceCheck = now;
+        refreshVoices();
+    }
+
+    switch (audio.getStage())
+    {
+        case Stage::idle:
+        case Stage::ready:      recordKey.setFace("record", "Record"); break;
+        case Stage::armed:      recordKey.setFace("x", "Cancel"); break;
+        case Stage::recording:  recordKey.setFace("stop", "Stop"); break;
+        case Stage::converting: recordKey.setFace("x", "Cancel"); break;
+    }
+
+    const auto name = audio.getVoiceName();
+    voiceKey.setButtonText(name.isEmpty() ? juce::String("Choose a voice") : name);
+    voiceKey.setEnabled(audio.isIdle());
+
+    display.refresh();
+    display.setMessage(getMessage());
 }
 
 void VoicerRVCAudioProcessorEditor::refreshVoices()
@@ -128,64 +134,36 @@ void VoicerRVCAudioProcessorEditor::refreshVoices()
         if (waitingForNewVoice && (known == knownVoices.end() || known->second != modified))
         {
             waitingForNewVoice = false;
-            audio.selectVoice(voice);
+
+            // Never change a track that already has takes behind the user's back.
+            if (audio.isIdle() && audio.getTakes()->empty())
+                audio.selectVoice(voice);
+            showNotice(voice.name + " is ready. You can choose it with the Voice key.", 12000);
         }
     }
     knownVoices = std::move(current);
 }
 
-void VoicerRVCAudioProcessorEditor::refreshKeys()
-{
-    const auto stage = audio.getStage();
-    const auto canEdit = stage == Stage::idle || stage == Stage::ready;
-
-    switch (stage)
-    {
-        case Stage::idle:
-        case Stage::ready:      recordKey.setFace("record", "Record"); break;
-        case Stage::armed:      recordKey.setFace("x", "Cancel"); break;
-        case Stage::recording:  recordKey.setFace("stop", "Stop"); break;
-        case Stage::converting: recordKey.setFace("x", "Cancel"); break;
-    }
-
-    previousKey.setEnabled(canEdit && voices.size() > 1);
-    nextKey.setEnabled(canEdit && voices.size() > 1);
-    againKey.setEnabled(audio.canConvertAgain());
-    clearKey.setEnabled(canEdit && audio.getNumTakes() > 0);
-    addKey.setEnabled(canEdit);
-}
-
-void VoicerRVCAudioProcessorEditor::stepVoice(int direction)
-{
-    if (voices.empty())
-        return;
-
-    const auto name = audio.getVoiceName();
-    const auto count = static_cast<int>(voices.size());
-    auto index = direction > 0 ? -1 : 0;
-    for (int i = 0; i < count; ++i)
-        if (voices[static_cast<size_t>(i)].name == name)
-            index = i;
-
-    audio.selectVoice(voices[static_cast<size_t>((index + direction + count) % count)]);
-}
-
 void VoicerRVCAudioProcessorEditor::showVoiceMenu()
 {
-    const auto stage = audio.getStage();
-    if (voices.empty() || (stage != Stage::idle && stage != Stage::ready))
+    if (! audio.isIdle())
         return;
 
+    refreshVoices();
+    const auto safe = juce::Component::SafePointer(this);
     juce::PopupMenu menu;
     for (const auto& voice : voices)
         menu.addItem(voice.name, true, voice.name == audio.getVoiceName(),
-                     [safe = juce::Component::SafePointer(this), voice]
+                     [safe, voice]
                      {
                          if (safe != nullptr)
                              safe->audio.selectVoice(voice);
                      });
 
-    menu.addSeparator();
+    if (! voices.empty())
+        menu.addSeparator();
+    menu.addItem("Make a voice...", [safe] { if (safe != nullptr) safe->openModelMaker(); });
+    menu.addItem("Add a voice file...", [safe] { if (safe != nullptr) safe->chooseVoiceFile(); });
     menu.addItem("Show voices in Finder", []
     {
         const auto folder = voicer::paths::userVoicesDir();
@@ -194,8 +172,8 @@ void VoicerRVCAudioProcessorEditor::showVoiceMenu()
     });
 
     menu.setLookAndFeel(&lookAndFeel);
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(screen)
-                           .withTargetScreenArea(screen.getScreenBounds().withHeight(48)));
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(voiceKey)
+                           .withMinimumWidth(voiceKey.getWidth()));
 }
 
 void VoicerRVCAudioProcessorEditor::chooseVoiceFile()
@@ -224,169 +202,96 @@ void VoicerRVCAudioProcessorEditor::openModelMaker()
         if (app.exists() && app.startAsProcess())
         {
             waitingForNewVoice = true;
-            notice = "Model Maker is open. Your new voice appears here when it is done.";
-            noticeUntil = juce::Time::getMillisecondCounter() + 8000;
+            showNotice("Model Maker is open. Your new voice appears here when it is done.", 8000);
             return;
         }
     }
 
-    notice = "Model Maker is not in Applications. Run the VOICER installer again.";
-    noticeUntil = juce::Time::getMillisecondCounter() + 8000;
-}
-
-void VoicerRVCAudioProcessorEditor::confirmClear()
-{
-    const auto count = audio.getNumTakes();
-    const auto options = juce::MessageBoxOptions()
-                             .withIconType(juce::MessageBoxIconType::NoIcon)
-                             .withTitle(count == 1 ? "Clear this take?" : "Clear " + juce::String(count) + " takes?")
-                             .withMessage("The track plays its original audio again. This can't be undone.")
-                             .withButton("Clear")
-                             .withButton("Keep")
-                             .withAssociatedComponent(this);
-
-    juce::AlertWindow::showAsync(options, [safe = juce::Component::SafePointer(this)] (int result)
-    {
-        if (safe != nullptr && result == 1)
-            safe->audio.clearTakes();
-    });
+    showNotice("Model Maker is not in Applications. Run the VOICER installer again.", 8000);
 }
 
 void VoicerRVCAudioProcessorEditor::copyLog()
 {
     juce::SystemClipboard::copyTextToClipboard(audio.getDiagnostics());
-    notice = "Log copied. Paste it into your bug report.";
-    noticeUntil = juce::Time::getMillisecondCounter() + 4000;
+    showNotice("Log copied. Paste it into your bug report.", 4000);
 }
 
-std::pair<juce::String, juce::String> VoicerRVCAudioProcessorEditor::getMessage() const
+void VoicerRVCAudioProcessorEditor::showNotice(const juce::String& text, int milliseconds)
 {
-    const auto stage = audio.getStage();
-    const auto canEdit = stage == Stage::idle || stage == Stage::ready;
+    notice = text;
+    noticeUntil = juce::Time::getMillisecondCounter() + static_cast<juce::uint32>(milliseconds);
+}
 
-    if (canEdit && juce::Time::getMillisecondCounter() < noticeUntil)
-        return { "Note", notice };
+ui::TimelineDisplay::Message VoicerRVCAudioProcessorEditor::getMessage() const
+{
+    const auto takes = audio.getTakes();
+    const auto count = static_cast<int>(takes->size());
+    const auto voice = audio.getVoiceName();
 
-    if (const auto error = audio.getError(); canEdit && error.isNotEmpty())
-        return { "Check this", error };
-
-    if (canEdit && audio.getVoiceName().isEmpty())
-        return { "No voice yet", "Add an RVC voice, or make one from your own recordings." };
-
-    switch (stage)
+    if (audio.isIdle())
     {
-        case Stage::idle:
-            return { "Ready", "Press Record, then play your track." };
-        case Stage::armed:
-            return { "Armed", audio.isPlaying() ? "Recording starts now." : "Press play in your DAW to start recording." };
-        case Stage::recording:
-            return { "Recording " + clock(audio.getTakeSeconds()), "Stop playback when the part is done." };
-        case Stage::converting:
-            return { "Converting " + clock(audio.getConvertingSeconds()),
-                     "Your take is " + clock(audio.getTakeSeconds()) + " long. You can keep working." };
-        case Stage::ready:
-            if (audio.getPlayPosition() >= 0.0f)
-                return { "Playing", "This is the converted voice." };
-            return { "Converted " + clock(audio.getTakeSeconds()), "Play the same part again to hear it." };
+        if (juce::Time::getMillisecondCounter() < noticeUntil)
+            return { "Note", notice };
+        if (const auto error = audio.getError(); error.isNotEmpty())
+            return { "Check this", error, true };
+        if (voice.isEmpty())
+            return { "No voice yet", "Use the Voice key to add a voice or to make one." };
     }
-    return {};
+
+    switch (audio.getStage())
+    {
+        case Stage::armed:
+            return { "Armed", "Start playback a little before the part. VOICER cuts the silence." };
+        case Stage::recording:
+            return { "Recording " + clock(audio.getRecordingSeconds()), "Stop playback when the part is done.", true };
+        case Stage::converting:
+            if (audio.isChangingVoice())
+                return { "Changing voice " + clock(audio.getConvertingSeconds()),
+                         "Converting the takes on this track with " + voice + ". You can keep working." };
+            return { "Converting " + clock(audio.getConvertingSeconds()), "You can keep working." };
+        case Stage::idle:
+        case Stage::ready:
+            break;
+    }
+
+    if (audio.isPlaying() && count > 0)
+        return display.isPlayheadInTake() ? ui::TimelineDisplay::Message { voice, "This part is converted." }
+                                          : ui::TimelineDisplay::Message { "Original", "This part is not converted." };
+
+    if (audio.getPendingRecording() != nullptr)
+        return { "Not converted", "Press Convert to try again, or record a new take." };
+
+    if (const auto selected = display.getSelectedTake())
+    {
+        const auto number = 1 + std::count_if(takes->begin(), takes->end(), [&selected] (const auto& take)
+                                              { return take->startSeconds() < selected->startSeconds(); });
+        return { count == 1 ? juce::String("Converted") : "Take " + juce::String(static_cast<int>(number)) + " of " + juce::String(count),
+                 lengthOf(selected->seconds()) + ". Record over it to replace it." };
+    }
+
+    if (count > 0)
+        return { count == 1 ? juce::String("1 take") : juce::String(count) + " takes", "Click a take to select it, or record another part." };
+
+    return { "Ready", "Press Record, then play your track and sing the part." };
 }
 
 //==============================================================================
-// Display
-
-VoicerRVCAudioProcessorEditor::Screen::Screen(VoicerRVCAudioProcessorEditor& owner)
-    : Button("Voice"), editor(owner)
+VoicerRVCAudioProcessorEditor::VoiceKey::VoiceKey() : Button("Voice")
 {
-    setTitle("Choose a voice");
-    onClick = [this] { editor.showVoiceMenu(); };
+    setTitle("Voice");
 }
 
-void VoicerRVCAudioProcessorEditor::Screen::paintButton(juce::Graphics& g, bool isOver, bool)
+void VoicerRVCAudioProcessorEditor::VoiceKey::paintButton(juce::Graphics& g, bool isOver, bool isDown)
 {
-    ui::drawScreen(g, getLocalBounds().toFloat());
-    auto area = getLocalBounds().toFloat().reduced(18.0f, 14.0f);
+    const auto cap = ui::drawKeyCap(g, *this, false, isOver, isDown);
+    const auto shade = isEnabled() ? colour::ink : colour::inkSoft.withAlpha(0.75f);
+    auto content = cap.reduced(12.0f, 9.0f);
 
-    // Voice name
-    auto header = area.removeFromTop(30.0f);
-    const auto name = editor.audio.getVoiceName();
-    const auto count = static_cast<int>(editor.voices.size());
+    g.setColour(shade);
+    g.setFont(ui::sans(12.0f));
+    g.drawText("Voice", content.removeFromBottom(15.0f), juce::Justification::bottomLeft, false);
 
-    if (count > 1)
-    {
-        auto index = 0;
-        for (int i = 0; i < count; ++i)
-            if (editor.voices[static_cast<size_t>(i)].name == name)
-                index = i + 1;
-
-        if (index > 0)
-        {
-            g.setColour(colour::glowSoft);
-            g.setFont(ui::mono(13.0f));
-            g.drawText(juce::String(index) + "/" + juce::String(count), header.removeFromRight(52.0f),
-                       juce::Justification::centredRight);
-        }
-    }
-
-    const auto nameFont = ui::mono(24.0f, true);
-    const auto shownName = name.isEmpty() ? juce::String("No voice") : name;
-    const auto nameWidth = juce::jmin(header.getWidth() - 24.0f,
-                                      juce::GlyphArrangement::getStringWidth(nameFont, shownName) + 4.0f);
-    g.setColour(name.isEmpty() ? colour::glowSoft : colour::glow);
-    g.setFont(nameFont);
-    g.drawText(shownName, header.removeFromLeft(nameWidth), juce::Justification::centredLeft, true);
-    if (count > 0)
-        ui::drawIcon(g, "caret-down", header.removeFromLeft(20.0f).withSizeKeepingCentre(14.0f, 14.0f).translated(2.0f, 1.0f),
-                     isOver ? colour::glow : colour::glowSoft);
-
-    // What is going on, and what to do next
-    const auto [headline, detail] = editor.getMessage();
-    auto message = area.removeFromBottom(56.0f);
-    g.setColour(editor.audio.getStage() == Stage::recording || headline == "Check this" ? colour::accent : colour::glow);
-    g.setFont(ui::mono(16.0f, true));
-    g.drawText(headline, message.removeFromTop(20.0f), juce::Justification::centredLeft, true);
-    g.setColour(colour::glowSoft.brighter(0.2f));
-    g.setFont(ui::sans(13.5f));
-    g.drawFittedText(detail, message.withTrimmedTop(2.0f).toNearestInt(), juce::Justification::topLeft, 2, 1.0f);
-
-    drawOverview(g, area.reduced(0.0f, 10.0f));
-}
-
-void VoicerRVCAudioProcessorEditor::Screen::drawOverview(juce::Graphics& g, juce::Rectangle<float> area) const
-{
-    const auto levels = editor.audio.getOverview();
-    const auto stage = editor.audio.getStage();
-    const auto count = static_cast<float>(levels.size());
-    const auto step = area.getWidth() / count;
-    const auto position = editor.audio.getPlayPosition();
-
-    // While converting, a band of light moves across the take.
-    const auto sweep = static_cast<float>(std::fmod(editor.audio.getConvertingSeconds() * 0.45, 1.0));
-
-    for (size_t i = 0; i < levels.size(); ++i)
-    {
-        const auto where = (static_cast<float>(i) + 0.5f) / count;
-        const auto height = juce::jmax(2.0f, std::sqrt(juce::jlimit(0.0f, 1.0f, levels[i])) * area.getHeight());
-
-        auto shade = levels[i] > 0.0f ? colour::glow : colour::screenLow.brighter(0.25f);
-        if (stage == Stage::recording)
-        {
-            if (levels[i] > 0.0f)
-                shade = colour::accent;
-        }
-        else if (stage == Stage::converting)
-        {
-            const auto distance = std::abs(where - sweep);
-            shade = colour::screenLow.brighter(0.4f)
-                        .interpolatedWith(colour::accent, juce::jmax(0.0f, 1.0f - distance * 7.0f));
-        }
-        else if (position >= 0.0f && where <= position)
-        {
-            shade = colour::accent;
-        }
-
-        g.setColour(shade);
-        g.fillRect(juce::Rectangle<float>(juce::jmax(1.5f, step * 0.56f), height)
-                       .withCentre({ area.getX() + (static_cast<float>(i) + 0.5f) * step, area.getCentreY() }));
-    }
+    ui::drawIcon(g, "caret-down", content.removeFromRight(18.0f).withSizeKeepingCentre(16.0f, 16.0f), shade);
+    g.setFont(ui::sans(21.0f, true));
+    g.drawText(getButtonText(), content.withTrimmedRight(8.0f), juce::Justification::centredLeft, true);
 }

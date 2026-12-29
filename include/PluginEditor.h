@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 #include <map>
 #include "PluginProcessor.h"
+#include "TimelineDisplay.h"
 #include "VoicerLookAndFeel.h"
 
 class VoicerRVCAudioProcessorEditor final : public juce::AudioProcessorEditor,
@@ -15,52 +16,42 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
 
+    void refresh();     // brings the window up to date; the timer calls this
+
 private:
     using Stage = VoicerRVCAudioProcessor::Stage;
 
-    // The display: voice name, level overview, and what to do next.
-    class Screen final : public juce::Button
+    // Shows the track's voice. A click opens the list of voices.
+    class VoiceKey final : public juce::Button
     {
     public:
-        explicit Screen(VoicerRVCAudioProcessorEditor&);
+        VoiceKey();
         void paintButton(juce::Graphics&, bool isOver, bool isDown) override;
-
-    private:
-        void drawOverview(juce::Graphics&, juce::Rectangle<float> area) const;
-        VoicerRVCAudioProcessorEditor& editor;
     };
 
     void timerCallback() override;
     void refreshVoices();
-    void refreshKeys();
-    void stepVoice(int direction);
     void showVoiceMenu();
     void chooseVoiceFile();
     void openModelMaker();
-    void confirmClear();
     void copyLog();
+    void showNotice(const juce::String& text, int milliseconds);
 
-    std::pair<juce::String, juce::String> getMessage() const;   // headline, detail
+    voicer::ui::TimelineDisplay::Message getMessage() const;
 
     VoicerRVCAudioProcessor& audio;
     voicer::ui::LookAndFeel lookAndFeel;
-    juce::TooltipWindow tooltips { this, 600 };
 
     std::vector<voicer::Voice> voices;
     std::map<juce::String, juce::int64> knownVoices;    // file path, modification time
     bool waitingForNewVoice = false;
+    juce::uint32 lastVoiceCheck = 0;
     juce::uint32 noticeUntil = 0;
     juce::String notice;
-    int ticks = 0;
 
-    Screen screen { *this };
-    voicer::ui::Key previousKey { "caret-left", "Previous" };
-    voicer::ui::Key nextKey { "caret-right", "Next" };
+    voicer::ui::TimelineDisplay display { audio };
     voicer::ui::Key recordKey { "record", "Record", true };
-    voicer::ui::Key againKey { "arrow-clockwise", "Redo" };
-    voicer::ui::Key clearKey { "trash", "Clear" };
-    voicer::ui::Key addKey { "plus", "Add voice" };
-    voicer::ui::Key makerKey { "microphone", "Make voice" };
+    VoiceKey voiceKey;
     juce::TextButton copyLogButton { "Copy log" };
     std::unique_ptr<juce::FileChooser> chooser;
 

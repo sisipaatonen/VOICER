@@ -6,10 +6,16 @@
 
 namespace
 {
-using Overview = VoicerRVCAudioProcessor::Overview;
-
 constexpr double kMinTakeSeconds = 0.5;
 constexpr float kSilencePeak = 0.0005f;
+
+// Quieter than this next to the loudest moment counts as silence at the ends.
+constexpr float kQuietShare = 0.005f;
+constexpr double kLeadInSeconds = 0.25;
+constexpr double kTailSeconds = 0.4;
+
+constexpr double kFadeSeconds = 0.01;
+constexpr double kGapSeconds = 0.5;         // between takes that are converted together
 constexpr double kLevelsPerSecond = 16.0;
 constexpr juce::uint32 kHostStalledMs = 800;
 constexpr int kMaxCachedSamples = 400'000'000;
@@ -28,18 +34,58 @@ float rmsOf(const std::vector<float>& data)
     return data.empty() ? 0.0f : static_cast<float>(std::sqrt(sum / static_cast<double>(data.size())));
 }
 
-Overview makeOverview(const std::vector<float>& audio)
+// Peaks per slot of the timeline, so the display lines up with the DAW.
+void measure(VoicerRVCAudioProcessor::Clip& clip)
 {
-    Overview overview {};
-    const auto size = static_cast<juce::int64>(audio.size());
-    for (juce::int64 i = 0; i < VoicerRVCAudioProcessor::kOverviewSize; ++i)
+    const auto slotLength = clip.sampleRate / VoicerRVCAudioProcessor::kSlotsPerSecond;
+    const auto size = static_cast<juce::int64>(clip.audio.size());
+    const auto slotOf = [slotLength] (juce::int64 sample)
     {
-        const auto begin = i * size / VoicerRVCAudioProcessor::kOverviewSize;
-        const auto end = (i + 1) * size / VoicerRVCAudioProcessor::kOverviewSize;
-        if (end > begin)
-            overview[static_cast<size_t>(i)] = peakOf(audio.data() + begin, static_cast<int>(end - begin));
+        return static_cast<juce::int64>(std::floor(static_cast<double>(sample) / slotLength));
+    };
+
+    clip.firstSlot = slotOf(clip.start);
+    clip.levels.clear();
+    for (auto slot = clip.firstSlot; slot <= slotOf(clip.start + size - 1); ++slot)
+    {
+        const auto begin = std::llround(static_cast<double>(slot) * slotLength) - clip.start;
+        const auto end = std::llround(static_cast<double>(slot + 1) * slotLength) - clip.start;
+        const auto from = juce::jlimit(juce::int64 { 0 }, size, static_cast<juce::int64>(begin));
+        const auto to = juce::jlimit(from, size, static_cast<juce::int64>(end));
+        clip.levels.push_back(to > from ? peakOf(clip.audio.data() + from, static_cast<int>(to - from)) : 0.0f);
     }
-    return overview;
+}
+
+// Cuts the silence before and after the performance. Someone who starts playback
+// early to fix one word must not silence the words before it.
+void trimSilence(VoicerRVCAudioProcessor::Clip& clip)
+{
+    const auto size = static_cast<juce::int64>(clip.audio.size());
+    const auto window = juce::jmax(juce::int64 { 1 }, static_cast<juce::int64>(clip.sampleRate / 100.0));
+    const auto threshold = juce::jmax(kSilencePeak, peakOf(clip.audio.data(), static_cast<int>(size)) * kQuietShare);
+
+    auto first = size;
+    auto last = juce::int64 { 0 };
+    for (juce::int64 i = 0; i < size; i += window)
+    {
+        const auto count = juce::jmin(window, size - i);
+        if (peakOf(clip.audio.data() + i, static_cast<int>(count)) >= threshold)
+        {
+            first = juce::jmin(first, i);
+            last = i + count;
+        }
+    }
+
+    const auto samples = [&clip] (double seconds) { return static_cast<juce::int64>(seconds * clip.sampleRate); };
+    auto to = juce::jmin(size, last + samples(kTailSeconds));
+    const auto from = juce::jmax(juce::int64 { 0 }, juce::jmin(first - samples(kLeadInSeconds), to - samples(kMinTakeSeconds)));
+    to = juce::jmin(size, juce::jmax(to, from + samples(kMinTakeSeconds)));
+    if (from >= to)
+        return;
+
+    clip.audio.erase(clip.audio.begin() + static_cast<std::ptrdiff_t>(to), clip.audio.end());
+    clip.audio.erase(clip.audio.begin(), clip.audio.begin() + static_cast<std::ptrdiff_t>(from));
+    clip.start += from;
 }
 
 std::vector<float> resample(const std::vector<float>& input, double fromRate, double toRate)
@@ -67,6 +113,11 @@ std::vector<float> resample(const std::vector<float>& input, double fromRate, do
 juce::String cleanCacheId(const juce::String& id)
 {
     return id.retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_");
+}
+
+juce::String newCacheId()
+{
+    return cleanCacheId(juce::Uuid().toString());
 }
 
 // Render files: a sample count followed by 16-bit samples, little endian.
@@ -121,6 +172,48 @@ std::vector<float> loadRender(const juce::String& cacheId, const juce::String& b
     return {};
 }
 
+bool saveRender(const juce::String& cacheId, const std::vector<float>& audio)
+{
+    const auto file = renderFile(cacheId);
+    if (file.existsAsFile())
+        return true;
+
+    file.getParentDirectory().createDirectory();
+    const auto data = encodeRender(audio);
+    return file.replaceWithData(data.getData(), data.getSize());
+}
+
+// Tells apart two voice files with the same name, such as before and after more training.
+juce::String stampOf(const voicer::Voice& voice)
+{
+    return voice.name + "|" + juce::String(voice.file.getLastModificationTime().toMilliseconds());
+}
+
+// A new instance starts with the voice used last, because the tracks of a project
+// usually share a singer.
+juce::File lastVoiceFile()
+{
+    return voicer::paths::userDir().getChildFile("last-voice.txt");
+}
+
+void rememberLastVoice(const voicer::Voice& voice)
+{
+    lastVoiceFile().getParentDirectory().createDirectory();
+    lastVoiceFile().replaceWithText(voice.name);
+}
+
+template <typename ClipType>
+std::shared_ptr<ClipType> atRate(const ClipType& clip, double rate)
+{
+    auto adapted = std::make_shared<ClipType>(clip);
+    adapted->audio = resample(clip.audio, clip.sampleRate, rate);
+    adapted->start = std::llround(static_cast<double>(clip.start) * rate / clip.sampleRate);
+    adapted->sampleRate = rate;
+    adapted->cacheId = newCacheId();
+    measure(*adapted);
+    return adapted;
+}
+
 juce::String withoutHomePath(const juce::String& text)
 {
     return text.replace(juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName(), "~");
@@ -132,8 +225,10 @@ VoicerRVCAudioProcessor::VoicerRVCAudioProcessor()
                                       .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       Thread("VOICER conversion")
 {
-    // A fresh instance starts with the first voice, so it is ready to record.
-    if (const auto voices = voicer::VoiceLibrary::list(); ! voices.empty())
+    // A fresh instance has a voice from the start, so it is ready to record.
+    if (const auto lastUsed = voicer::VoiceLibrary::find(lastVoiceFile().loadFileAsString().trim()))
+        voice = *lastUsed;
+    else if (const auto voices = voicer::VoiceLibrary::list(); ! voices.empty())
         voice = voices.front();
 
     startThread();
@@ -180,6 +275,27 @@ void VoicerRVCAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 hasPosition = true;
                 position = *samples;
             }
+
+            const auto beat = info->getPpqPosition();
+            const auto tempo = info->getBpm();
+            const auto barBeat = info->getPpqPositionOfLastBarStart();
+            const auto signature = info->getTimeSignature();
+            const auto known = hasPosition && beat && barBeat && signature && signature->denominator > 0
+                            && signature->numerator > 0 && tempo && *tempo > 1.0;
+            if (known)
+            {
+                // The host counts in quarter notes.
+                const auto secondsPerQuarter = 60.0 / *tempo;
+                const auto quartersPerBeat = 4.0 / signature->denominator;
+                barStart = static_cast<double>(position) / currentSampleRate.load() + (*barBeat - *beat) * secondsPerQuarter;
+                beatsPerBar = signature->numerator;
+                barNumber = juce::roundToInt(*barBeat / (quartersPerBeat * signature->numerator)) + 1;
+                beatLength = secondsPerQuarter * quartersPerBeat;
+            }
+            else
+            {
+                beatLength = 0.0;
+            }
         }
     }
 
@@ -187,13 +303,14 @@ void VoicerRVCAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         samplesSincePlay = 0;
 
     hostPlaying = playing;
-    playPosition = position;
+    playPosition = hasPosition ? position : samplesSincePlay;
     lastBlockTime = juce::Time::getMillisecondCounter();
 
     processRecording(buffer, playing, hasPosition, position);
 
     if (playing)
     {
+        measureTrack(buffer, playPosition.load());
         playTakes(buffer, hasPosition, position);
         samplesSincePlay += buffer.getNumSamples();
     }
@@ -262,6 +379,27 @@ void VoicerRVCAudioProcessor::processRecording(const juce::AudioBuffer<float>& b
     }
 }
 
+// Remembers how loud the track is along the timeline, for the display.
+void VoicerRVCAudioProcessor::measureTrack(const juce::AudioBuffer<float>& buffer, juce::int64 position)
+{
+    const auto slotLength = currentSampleRate.load() / kSlotsPerSecond;
+    for (int done = 0; done < buffer.getNumSamples();)
+    {
+        const auto slot = static_cast<juce::int64>(std::floor(static_cast<double>(position + done) / slotLength));
+        const auto slotEnd = static_cast<juce::int64>(std::ceil(static_cast<double>(slot + 1) * slotLength));
+        const auto count = static_cast<int>(juce::jlimit(juce::int64 { 1 }, static_cast<juce::int64>(buffer.getNumSamples() - done),
+                                                         slotEnd - position - done));
+        if (slot >= 0 && slot < kTrackSlots)
+        {
+            auto& level = trackLevels[static_cast<size_t>(slot)];
+            const auto peak = buffer.getMagnitude(done, count);
+            level = slot == measuredSlot ? juce::jmax(level.load(), peak) : peak;
+        }
+        measuredSlot = slot;
+        done += count;
+    }
+}
+
 void VoicerRVCAudioProcessor::playTakes(juce::AudioBuffer<float>& buffer, bool hasPosition, juce::int64 position)
 {
     std::shared_ptr<const TakeList> list;
@@ -272,40 +410,48 @@ void VoicerRVCAudioProcessor::playTakes(juce::AudioBuffer<float>& buffer, bool h
     }
 
     const auto numSamples = static_cast<juce::int64>(buffer.getNumSamples());
-    juce::int64 untimedStart = 0;
+    const auto fade = juce::jmax(juce::int64 { 1 }, static_cast<juce::int64>(kFadeSeconds * currentSampleRate.load()));
 
     for (const auto& take : *list)
     {
+        if (take->onTimeline && ! hasPosition)
+            continue;
+
+        // Position of this block inside the take.
         const auto length = static_cast<juce::int64>(take->audio.size());
-        juce::int64 offset = 0;     // position of this block inside the take
-
-        if (take->onTimeline)
-        {
-            if (! hasPosition)
-                continue;
-            offset = position - take->start;
-        }
-        else
-        {
-            // Without timeline positions, takes play one after another.
-            offset = samplesSincePlay - untimedStart;
-            untimedStart += length;
-        }
-
+        const auto offset = (take->onTimeline ? position : samplesSincePlay) - take->start;
         const auto from = juce::jmax(juce::int64 { 0 }, -offset);
         const auto to = juce::jmin(numSamples, length - offset);
         if (from >= to)
             continue;
 
+        const auto* source = take->audio.data() + offset;
+        const auto touchesAnEnd = offset + from < fade || offset + to > length - fade;
+
         for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
-            buffer.copyFrom(channel, static_cast<int>(from), take->audio.data() + offset + from, static_cast<int>(to - from));
+        {
+            if (! touchesAnEnd)
+            {
+                buffer.copyFrom(channel, static_cast<int>(from), source + from, static_cast<int>(to - from));
+                continue;
+            }
+
+            // Fade between the original and the take, so a fix never clicks.
+            auto* target = buffer.getWritePointer(channel);
+            for (auto i = from; i < to; ++i)
+            {
+                const auto distance = juce::jmin(offset + i, length - 1 - (offset + i));
+                const auto gain = juce::jmin(1.0f, static_cast<float>(distance) / static_cast<float>(fade));
+                target[i] += (source[i] - target[i]) * gain;
+            }
+        }
     }
 }
 
 //==============================================================================
 // Controls
 
-bool VoicerRVCAudioProcessor::selectVoice(const voicer::Voice& newVoice)
+bool VoicerRVCAudioProcessor::useVoice(const voicer::Voice& newVoice)
 {
     if (! newVoice.file.existsAsFile())
     {
@@ -314,8 +460,26 @@ bool VoicerRVCAudioProcessor::selectVoice(const voicer::Voice& newVoice)
     }
 
     const std::scoped_lock lock(infoMutex);
+    voiceBefore = voice;
     voice = newVoice;
     error.clear();
+    return true;
+}
+
+bool VoicerRVCAudioProcessor::selectVoice(const voicer::Voice& newVoice)
+{
+    // The recording in progress already belongs to a voice.
+    if (! isIdle() || ! useVoice(newVoice))
+        return false;
+
+    const auto list = getTakes();
+    const auto stamp = stampOf(newVoice);
+    if (std::any_of(list->begin(), list->end(), [&stamp] (const auto& take)
+                                { return take->original != nullptr && take->voiceStamp != stamp; }))
+        startJob(Job::changeVoice);
+    else
+        rememberLastVoice(newVoice);
+
     return true;
 }
 
@@ -329,10 +493,10 @@ bool VoicerRVCAudioProcessor::importVoice(const juce::File& file)
     return false;
 }
 
-juce::String VoicerRVCAudioProcessor::getVoiceName() const
+voicer::Voice VoicerRVCAudioProcessor::getVoice() const
 {
     const std::scoped_lock lock(infoMutex);
-    return voice.name;
+    return voice;
 }
 
 void VoicerRVCAudioProcessor::toggleRecording()
@@ -342,7 +506,7 @@ void VoicerRVCAudioProcessor::toggleRecording()
         case Stage::armed:
         {
             auto expected = Stage::armed;
-            stage.compare_exchange_strong(expected, getNumTakes() > 0 ? Stage::ready : Stage::idle);
+            stage.compare_exchange_strong(expected, getTakes()->empty() ? Stage::idle : Stage::ready);
             return;
         }
 
@@ -390,42 +554,85 @@ void VoicerRVCAudioProcessor::toggleRecording()
     liveLevelIndex = 0;
     stopRequested = false;
     cancelRequested = false;
+    job = Job::recording;
     setError({});
     stage = Stage::armed;
 }
 
-bool VoicerRVCAudioProcessor::canConvertAgain() const
+void VoicerRVCAudioProcessor::startJob(Job newJob)
 {
-    const auto current = stage.load();
-    const std::scoped_lock lock(infoMutex);
-    return lastRecording != nullptr && (current == Stage::idle || current == Stage::ready);
-}
-
-void VoicerRVCAudioProcessor::convertAgain()
-{
-    if (! canConvertAgain())
-        return;
-
     cancelRequested = false;
-    setError({});
     convertingSince = juce::Time::getMillisecondCounter();
-    convertAgainRequested = true;
+    job = newJob;
     stage = Stage::converting;
 }
 
-void VoicerRVCAudioProcessor::clearTakes()
+std::shared_ptr<const VoicerRVCAudioProcessor::Clip> VoicerRVCAudioProcessor::getPendingRecording() const
 {
-    const auto current = stage.load();
-    if (current != Stage::idle && current != Stage::ready)
+    const std::scoped_lock lock(infoMutex);
+    return pending;
+}
+
+void VoicerRVCAudioProcessor::convertPending()
+{
+    if (! isIdle() || getPendingRecording() == nullptr)
         return;
 
-    setTakes({});
+    setError({});
+    startJob(Job::pending);
+}
+
+void VoicerRVCAudioProcessor::removeTake(const juce::String& cacheId)
+{
+    auto list = *getTakes();
+    const auto found = std::find_if(list.begin(), list.end(), [&cacheId] (const auto& take) { return take->cacheId == cacheId; });
+    if (! isIdle() || found == list.end())
+        return;
+
+    rememberForUndo(getVoice());
+    list.erase(found);
+    stage = list.empty() ? Stage::idle : Stage::ready;
+    setTakes(std::move(list));
+    setError({});
+}
+
+void VoicerRVCAudioProcessor::rememberForUndo(const voicer::Voice& voiceThen)
+{
+    const auto list = getTakes();
+    const std::scoped_lock lock(infoMutex);
+    undoStep = Snapshot { *list, voiceThen };
+    undoIsRedo = false;
+}
+
+bool VoicerRVCAudioProcessor::canUndo() const
+{
+    const std::scoped_lock lock(infoMutex);
+    return isIdle() && undoStep.has_value();
+}
+
+bool VoicerRVCAudioProcessor::isUndoRedo() const
+{
+    const std::scoped_lock lock(infoMutex);
+    return undoIsRedo;
+}
+
+void VoicerRVCAudioProcessor::undo()
+{
+    if (! canUndo())
+        return;
+
+    const auto list = getTakes();
+    Snapshot step;
     {
         const std::scoped_lock lock(infoMutex);
-        lastRecording.reset();
+        step = std::move(*undoStep);
+        undoStep = Snapshot { *list, voice };
+        undoIsRedo = ! undoIsRedo;
+        voice = step.voice;
         error.clear();
     }
-    stage = Stage::idle;
+    stage = step.takes.empty() ? Stage::idle : Stage::ready;
+    setTakes(std::move(step.takes));
 }
 
 //==============================================================================
@@ -448,21 +655,15 @@ void VoicerRVCAudioProcessor::run()
         {
             convertingSince = juce::Time::getMillisecondCounter();
 
-            if (convertAgainRequested.exchange(false))
+            switch (job.load())
             {
-                std::shared_ptr<const Clip> dry;
-                {
-                    const std::scoped_lock lock(infoMutex);
-                    dry = lastRecording;
-                }
-                convert(dry, true);
-            }
-            else
-            {
-                finishRecording();
+                case Job::recording:    finishRecording(); break;
+                case Job::pending:      convertRecording(getPendingRecording()); break;
+                case Job::changeVoice:  changeVoice(); break;
             }
 
-            stage = getNumTakes() > 0 ? Stage::ready : Stage::idle;
+            cancelRequested = false;
+            stage = getTakes()->empty() ? Stage::idle : Stage::ready;
         }
 
         {
@@ -490,18 +691,83 @@ void VoicerRVCAudioProcessor::finishRecording()
     if (peakOf(clip->audio.data(), static_cast<int>(clip->audio.size())) < kSilencePeak)
         return setError("That take was silent. Check that this track has audio.");
 
-    clip->overview = makeOverview(clip->audio);
+    trimSilence(*clip);
+    clip->cacheId = newCacheId();
+    measure(*clip);
     {
         const std::scoped_lock lock(infoMutex);
-        lastRecording = clip;
+        pending = clip;
     }
-    convert(clip, false);
+    convertRecording(clip);
 }
 
-void VoicerRVCAudioProcessor::convert(std::shared_ptr<const Clip> dry, bool replaceLast)
+void VoicerRVCAudioProcessor::convertRecording(std::shared_ptr<const Clip> recording)
 {
-    if (dry == nullptr)
+    TakeList results;
+    if (recording == nullptr || ! convert({ recording }, results))
+        return;     // the recording stays pending
+
+    // A new attempt replaces the one before it. A fix inside a longer take goes on top.
+    auto list = *getTakes();
+    std::erase_if(list, [&recording] (const auto& take)
+    {
+        const auto overlap = juce::jmin(take->endSeconds(), recording->endSeconds())
+                           - juce::jmax(take->startSeconds(), recording->startSeconds());
+        return take->onTimeline && recording->onTimeline && overlap > take->seconds() * 0.5;
+    });
+    list.push_back(results.front());
+
+    rememberForUndo(getVoice());
+    setTakes(std::move(list));
+
+    const std::scoped_lock lock(infoMutex);
+    pending.reset();
+}
+
+void VoicerRVCAudioProcessor::changeVoice()
+{
+    auto list = *getTakes();
+    std::vector<std::shared_ptr<const Clip>> originals;
+    for (const auto& take : list)
+        if (take->original != nullptr)
+            originals.push_back(take->original);
+
+    TakeList results;
+    const auto worked = convert(originals, results);
+
+    voicer::Voice before;
+    {
+        const std::scoped_lock lock(infoMutex);
+        before = voiceBefore;
+        if (! worked)
+            voice = voiceBefore;
+    }
+    if (! worked)
         return;
+
+    rememberLastVoice(getVoice());
+    size_t next = 0;
+    for (auto& take : list)
+        if (take->original != nullptr)
+            take = results[next++];
+
+    rememberForUndo(before);
+    setTakes(std::move(list));
+}
+
+// Runs the voice once over all the recordings, because starting it takes longer
+// than converting a word or two.
+bool VoicerRVCAudioProcessor::convert(const std::vector<std::shared_ptr<const Clip>>& originals, TakeList& results)
+{
+    const auto rate = originals.front()->sampleRate;
+    const auto gap = static_cast<size_t>(kGapSeconds * rate);
+    std::vector<float> input;
+    for (const auto& original : originals)
+    {
+        if (! input.empty())
+            input.resize(input.size() + gap, 0.0f);
+        input.insert(input.end(), original->audio.begin(), original->audio.end());
+    }
 
     voicer::Voice usedVoice;
     {
@@ -521,23 +787,23 @@ void VoicerRVCAudioProcessor::convert(std::shared_ptr<const Clip> dry, bool repl
     engine->setCancelFlag(&cancelRequested);
 
     voicer::ModelEngine::RuntimeOptions options;
-    options.sampleRate = dry->sampleRate;
+    options.sampleRate = rate;
 
     std::vector<float> output;
-    auto converted = engine->loadModel(usedVoice.file, dry->sampleRate);
+    auto converted = engine->loadModel(usedVoice.file, rate);
     if (converted)
     {
-        engine->reset(dry->sampleRate, 4096);
+        engine->reset(rate, 4096);
         engine->setRuntimeOptions(options);
 
         if (usedVoice.kind == voicer::Voice::Kind::localProfile)
         {
-            converted = renderWithProfile(*engine, dry->audio, output);
+            converted = renderWithProfile(*engine, input, output);
         }
         else
         {
-            juce::AudioBuffer<float> in(1, static_cast<int>(dry->audio.size()));
-            in.copyFrom(0, 0, dry->audio.data(), in.getNumSamples());
+            juce::AudioBuffer<float> in(1, static_cast<int>(input.size()));
+            in.copyFrom(0, 0, input.data(), in.getNumSamples());
             juce::AudioBuffer<float> out;
             converted = engine->processFrame(in, out);
             if (converted)
@@ -545,35 +811,44 @@ void VoicerRVCAudioProcessor::convert(std::shared_ptr<const Clip> dry, bool repl
         }
     }
 
-    if (cancelRequested.exchange(false))
-        return;
+    if (cancelRequested.load())
+        return false;
     if (! converted)
-        return setError(engine->getLastError());
+    {
+        setError(engine->getLastError());
+        return false;
+    }
 
-    // Bring the result back to the loudness of the performance.
-    output.resize(dry->audio.size(), 0.0f);
-    const auto outputLevel = rmsOf(output);
-    if (outputLevel < 1.0e-5f)
-        return setError("The voice returned silence for this take.");
+    output.resize(input.size(), 0.0f);
+    size_t position = 0;
+    for (const auto& original : originals)
+    {
+        auto take = std::make_shared<Take>();
+        const auto begin = output.begin() + static_cast<std::ptrdiff_t>(position);
+        take->audio.assign(begin, begin + static_cast<std::ptrdiff_t>(original->audio.size()));
+        position += original->audio.size() + gap;
 
-    const auto gain = juce::jlimit(0.5f, 48.0f, rmsOf(dry->audio) / outputLevel);
-    for (auto& sample : output)
-        sample = juce::jlimit(-1.0f, 1.0f, sample * gain);
+        // Bring the result back to the loudness of the performance.
+        const auto level = rmsOf(take->audio);
+        if (level < 1.0e-5f)
+        {
+            setError("The voice returned silence for this take.");
+            return false;
+        }
+        const auto gain = juce::jlimit(0.5f, 48.0f, rmsOf(original->audio) / level);
+        for (auto& sample : take->audio)
+            sample = juce::jlimit(-1.0f, 1.0f, sample * gain);
 
-    auto take = std::make_shared<Take>();
-    take->overview = makeOverview(output);
-    take->audio = std::move(output);
-    take->sampleRate = dry->sampleRate;
-    take->start = dry->start;
-    take->onTimeline = dry->onTimeline;
-    take->cacheId = cleanCacheId(juce::Uuid().toString());
-
-    auto list = *getTakes();
-    if (replaceLast && ! list.empty())
-        list.back() = std::move(take);
-    else
-        list.push_back(std::move(take));
-    setTakes(std::move(list));
+        take->cacheId = newCacheId();
+        take->sampleRate = original->sampleRate;
+        take->start = original->start;
+        take->onTimeline = original->onTimeline;
+        take->original = original;
+        take->voiceStamp = stampOf(usedVoice);
+        measure(*take);
+        results.push_back(std::move(take));
+    }
+    return true;
 }
 
 bool VoicerRVCAudioProcessor::renderWithProfile(voicer::ModelEngine& engine,
@@ -633,17 +908,30 @@ std::shared_ptr<const VoicerRVCAudioProcessor::TakeList> VoicerRVCAudioProcessor
 void VoicerRVCAudioProcessor::setTakes(TakeList newTakes)
 {
     const auto rate = currentSampleRate.load();
+    juce::int64 untimedEnd = 0;
+
     for (auto& take : newTakes)
     {
-        if (std::abs(take->sampleRate - rate) < 1.0)
-            continue;
+        if (std::abs(take->sampleRate - rate) >= 1.0)
+        {
+            auto adapted = atRate(*take, rate);
+            if (take->original != nullptr)
+                adapted->original = atRate(*take->original, rate);
+            take = std::move(adapted);
+        }
 
-        auto adapted = std::make_shared<Take>(*take);
-        adapted->audio = resample(take->audio, take->sampleRate, rate);
-        adapted->start = std::llround(static_cast<double>(take->start) * rate / take->sampleRate);
-        adapted->sampleRate = rate;
-        adapted->cacheId = cleanCacheId(juce::Uuid().toString());
-        take = std::move(adapted);
+        // Without timeline positions, takes play one after another.
+        if (! take->onTimeline)
+        {
+            if (take->start != untimedEnd)
+            {
+                auto moved = std::make_shared<Take>(*take);
+                moved->start = untimedEnd;
+                measure(*moved);
+                take = std::move(moved);
+            }
+            untimedEnd += static_cast<juce::int64>(take->audio.size());
+        }
     }
 
     auto list = std::make_shared<const TakeList>(std::move(newTakes));
@@ -668,25 +956,9 @@ juce::String VoicerRVCAudioProcessor::getError() const
     return error;
 }
 
-int VoicerRVCAudioProcessor::getNumTakes() const
+double VoicerRVCAudioProcessor::getRecordingSeconds() const
 {
-    return static_cast<int>(getTakes()->size());
-}
-
-double VoicerRVCAudioProcessor::getTakeSeconds() const
-{
-    if (stage.load() == Stage::recording)
-        return recordedSamples.load() / currentSampleRate.load();
-
-    if (stage.load() == Stage::converting)
-    {
-        const std::scoped_lock lock(infoMutex);
-        if (lastRecording != nullptr)
-            return static_cast<double>(lastRecording->audio.size()) / lastRecording->sampleRate;
-    }
-
-    const auto list = getTakes();
-    return list->empty() ? 0.0 : static_cast<double>(list->back()->audio.size()) / list->back()->sampleRate;
+    return recordedSamples.load() / currentSampleRate.load();
 }
 
 double VoicerRVCAudioProcessor::getConvertingSeconds() const
@@ -694,36 +966,30 @@ double VoicerRVCAudioProcessor::getConvertingSeconds() const
     return (juce::Time::getMillisecondCounter() - convertingSince.load()) / 1000.0;
 }
 
-VoicerRVCAudioProcessor::Overview VoicerRVCAudioProcessor::getOverview() const
+VoicerRVCAudioProcessor::Overview VoicerRVCAudioProcessor::getRecordingLevels() const
 {
-    if (stage.load() == Stage::recording)
-    {
-        Overview levels {};
-        const auto oldest = static_cast<size_t>(liveLevelIndex.load());
-        for (size_t i = 0; i < levels.size(); ++i)
-            levels[i] = liveLevels[(oldest + i) % levels.size()].load();
-        return levels;
-    }
-
-    if (stage.load() == Stage::converting)
-    {
-        const std::scoped_lock lock(infoMutex);
-        return lastRecording != nullptr ? lastRecording->overview : Overview {};
-    }
-
-    const auto list = getTakes();
-    return list->empty() ? Overview {} : list->back()->overview;
+    Overview levels {};
+    const auto oldest = static_cast<size_t>(liveLevelIndex.load());
+    for (size_t i = 0; i < levels.size(); ++i)
+        levels[i] = liveLevels[(oldest + i) % levels.size()].load();
+    return levels;
 }
 
-float VoicerRVCAudioProcessor::getPlayPosition() const
+double VoicerRVCAudioProcessor::getPlayheadSeconds() const
 {
-    const auto list = getTakes();
-    if (! isPlaying() || list->empty() || ! list->back()->onTimeline)
-        return -1.0f;
+    // Audio arrives in blocks. Filling in the time between them lets the display glide.
+    const auto sinceBlock = isPlaying() ? juce::jmin(100u, juce::Time::getMillisecondCounter() - lastBlockTime.load()) : 0u;
+    return static_cast<double>(playPosition.load()) / currentSampleRate.load() + sinceBlock / 1000.0;
+}
 
-    const auto& take = *list->back();
-    const auto position = static_cast<float>(playPosition.load() - take.start) / static_cast<float>(take.audio.size());
-    return position >= 0.0f && position <= 1.0f ? position : -1.0f;
+VoicerRVCAudioProcessor::Musical VoicerRVCAudioProcessor::getMusical() const
+{
+    return { beatLength.load(), barStart.load(), beatsPerBar.load(), barNumber.load() };
+}
+
+float VoicerRVCAudioProcessor::getTrackLevel(juce::int64 slot) const
+{
+    return slot >= 0 && slot < kTrackSlots ? trackLevels[static_cast<size_t>(slot)].load() : 0.0f;
 }
 
 bool VoicerRVCAudioProcessor::isPlaying() const
@@ -750,7 +1016,7 @@ juce::String VoicerRVCAudioProcessor::getDiagnostics() const
          << "Host: " << juce::PluginHostType().getHostDescription() << ", " << currentSampleRate.load() << " Hz\n"
          << "Engine: " << (voicer::paths::isEngineInstalled() ? engineVersion : juce::String("missing")) << "\n"
          << "Voice: " << (current.name.isEmpty() ? juce::String("none") : current.file.getFullPathName()) << "\n"
-         << "Stage: " << stageNames[static_cast<int>(stage.load())] << ", takes: " << getNumTakes() << "\n"
+         << "Stage: " << stageNames[static_cast<int>(stage.load())] << ", takes: " << static_cast<int>(getTakes()->size()) << "\n"
          << "Error: " << (getError().isEmpty() ? juce::String("none") : getError()) << "\n";
 
     const auto log = voicer::paths::logsDir().getChildFile("convert.log").loadFileAsString();
@@ -766,7 +1032,7 @@ juce::String VoicerRVCAudioProcessor::getDiagnostics() const
 void VoicerRVCAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     juce::ValueTree state("VOICERSTATE");
-    state.setProperty("stateVersion", 5, nullptr);
+    state.setProperty("stateVersion", 6, nullptr);
     {
         const std::scoped_lock lock(infoMutex);
         state.setProperty("modelName", voice.name, nullptr);
@@ -776,21 +1042,15 @@ void VoicerRVCAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
     const auto list = getTakes();
     for (const auto& take : *list)
     {
-        const auto file = renderFile(take->cacheId);
-        auto saved = file.existsAsFile();
-        if (! saved)
-        {
-            file.getParentDirectory().createDirectory();
-            const auto data = encodeRender(take->audio);
-            saved = file.replaceWithData(data.getData(), data.getSize());
-        }
-
         juce::ValueTree segment("RenderedSegment");
         segment.setProperty("cacheId", take->cacheId, nullptr);
         segment.setProperty("renderedStartSamplePos", take->start, nullptr);
         segment.setProperty("renderedTimelineValid", take->onTimeline ? 1 : 0, nullptr);
         segment.setProperty("renderedSampleRate", take->sampleRate, nullptr);
-        if (! saved)
+        segment.setProperty("voiceStamp", take->voiceStamp, nullptr);
+        if (take->original != nullptr && saveRender(take->original->cacheId, take->original->audio))
+            segment.setProperty("originalCacheId", take->original->cacheId, nullptr);
+        if (! saveRender(take->cacheId, take->audio))
         {
             const auto data = encodeRender(take->audio);
             segment.setProperty("renderedAudioB64", juce::Base64::toBase64(data.getData(), data.getSize()), nullptr);
@@ -825,7 +1085,7 @@ void VoicerRVCAudioProcessor::setStateInformation(const void* data, int sizeInBy
         if (found)
         {
             problem.clear();
-            selectVoice(*found);
+            useVoice(*found);
         }
         else
         {
@@ -833,6 +1093,10 @@ void VoicerRVCAudioProcessor::setStateInformation(const void* data, int sizeInBy
             const std::scoped_lock lock(infoMutex);
             voice = {};
         }
+
+        // A voice change that is still running must not bring the old voice back.
+        const std::scoped_lock lock(infoMutex);
+        voiceBefore = voice;
     }
 
     TakeList restored;
@@ -854,13 +1118,26 @@ void VoicerRVCAudioProcessor::setStateInformation(const void* data, int sizeInBy
         }
 
         if (take->cacheId.isEmpty())
-            take->cacheId = cleanCacheId(juce::Uuid().toString());
+            take->cacheId = newCacheId();
         take->sampleRate = static_cast<double>(segment.getProperty("renderedSampleRate", 0.0));
         if (take->sampleRate < 1000.0)
             take->sampleRate = currentSampleRate.load();
         take->start = static_cast<juce::int64>(segment.getProperty("renderedStartSamplePos", 0));
         take->onTimeline = static_cast<int>(segment.getProperty("renderedTimelineValid", 0)) != 0;
-        take->overview = makeOverview(take->audio);
+        take->voiceStamp = segment.getProperty("voiceStamp").toString();
+        measure(*take);
+
+        auto original = std::make_shared<Clip>();
+        original->cacheId = cleanCacheId(segment.getProperty("originalCacheId").toString());
+        original->audio = loadRender(original->cacheId, {});
+        if (original->audio.size() == take->audio.size())
+        {
+            original->sampleRate = take->sampleRate;
+            original->start = take->start;
+            original->onTimeline = take->onTimeline;
+            measure(*original);
+            take->original = std::move(original);
+        }
         restored.push_back(std::move(take));
     };
 
@@ -876,6 +1153,11 @@ void VoicerRVCAudioProcessor::setStateInformation(const void* data, int sizeInBy
         problem = juce::String(missingRenders) + (missingRenders == 1 ? " take is" : " takes are")
                 + " not on this Mac. Record again to replace " + (missingRenders == 1 ? "it." : "them.");
 
+    {
+        const std::scoped_lock lock(infoMutex);
+        undoStep.reset();
+        pending.reset();
+    }
     cancelRequested = stage.load() == Stage::converting;
     stage = restored.empty() ? Stage::idle : Stage::ready;
     setTakes(std::move(restored));
