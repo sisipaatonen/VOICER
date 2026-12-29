@@ -27,12 +27,6 @@ juce::String clock(double seconds)
     const auto total = juce::jmax(0, static_cast<int>(seconds));
     return juce::String(total / 60) + ":" + juce::String(total % 60).paddedLeft('0', 2);
 }
-
-juce::String semitones(double value, int decimals)
-{
-    const auto text = juce::String(std::abs(value), decimals);
-    return (value > 0.0 ? "+" : (value < 0.0 ? "-" : "")) + text + " st";
-}
 } // namespace
 
 VoicerRVCAudioProcessorEditor::VoicerRVCAudioProcessorEditor(VoicerRVCAudioProcessor& owner)
@@ -41,8 +35,6 @@ VoicerRVCAudioProcessorEditor::VoicerRVCAudioProcessorEditor(VoicerRVCAudioProce
     setLookAndFeel(&lookAndFeel);
 
     addAndMakeVisible(screen);
-    setUpKnob(pitch, *audio.pitch, 0, "Pitch", "Shifts the converted voice. Try +12 or -12 between low and high singers.");
-    setUpKnob(formant, *audio.formant, 1, "Formant", "Makes the voice sound smaller or larger without changing the notes.");
 
     for (auto* key : { &previousKey, &nextKey, &recordKey, &againKey, &clearKey, &addKey, &makerKey })
         addAndMakeVisible(key);
@@ -57,7 +49,7 @@ VoicerRVCAudioProcessorEditor::VoicerRVCAudioProcessorEditor(VoicerRVCAudioProce
     makerKey.onClick = [this] { openModelMaker(); };
     copyLogButton.onClick = [this] { copyLog(); };
 
-    againKey.setTooltip("Converts the last take again with the current voice and knobs.");
+    againKey.setTooltip("Converts the last take again with the current voice.");
     clearKey.setTooltip("Removes every converted take from this track.");
     addKey.setTooltip("Adds an RVC voice (.pth) from your Mac.");
     makerKey.setTooltip("Opens Model Maker, where you train a voice from recordings.");
@@ -73,35 +65,6 @@ VoicerRVCAudioProcessorEditor::~VoicerRVCAudioProcessorEditor()
 {
     stopTimer();
     setLookAndFeel(nullptr);
-}
-
-void VoicerRVCAudioProcessorEditor::setUpKnob(Knob& knob, juce::RangedAudioParameter& parameter, int decimals,
-                                              const juce::String& name, const juce::String& help)
-{
-    knob.slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-    knob.slider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-    knob.slider.setTitle(name);
-    knob.slider.setTooltip(help + " Double-click to reset.");
-    addAndMakeVisible(knob.slider);
-
-    knob.name.setText(name, juce::dontSendNotification);
-    knob.name.setFont(ui::sans(13.5f, true));
-    knob.value.setFont(ui::mono(13.5f));
-    for (auto* label : { &knob.name, &knob.value })
-    {
-        label->setJustificationType(juce::Justification::centred);
-        label->setInterceptsMouseClicks(false, false);
-        addAndMakeVisible(label);
-    }
-
-    knob.attachment = std::make_unique<juce::SliderParameterAttachment>(parameter, knob.slider);
-    knob.slider.textFromValueFunction = [decimals] (double value) { return semitones(value, decimals); };
-    knob.slider.onValueChange = [&knob]
-    {
-        knob.value.setText(knob.slider.getTextFromValue(knob.slider.getValue()), juce::dontSendNotification);
-    };
-    knob.slider.onValueChange();
-    knob.slider.setDoubleClickReturnValue(true, 0.0);
 }
 
 void VoicerRVCAudioProcessorEditor::paint(juce::Graphics& g)
@@ -120,19 +83,7 @@ void VoicerRVCAudioProcessorEditor::paint(juce::Graphics& g)
 void VoicerRVCAudioProcessorEditor::resized()
 {
     copyLogButton.setBounds(kWidth - kMargin - 76, 13, 76, 26);
-    screen.setBounds(kMargin, kTop, spanWidth(5), kScreenHeight);
-
-    // Pitch is the knob people reach for, so it is the larger one.
-    const auto panelX = kMargin + spanWidth(5) + kGap;
-    const auto place = [] (Knob& knob, juce::Rectangle<int> column, int size)
-    {
-        const auto baseline = kTop + kScreenHeight;
-        knob.value.setBounds(column.getX(), baseline - 22, column.getWidth(), 20);
-        knob.name.setBounds(column.getX(), baseline - 42, column.getWidth(), 20);
-        knob.slider.setBounds(column.getCentreX() - size / 2, baseline - 52 - size, size, size);
-    };
-    place(pitch, { panelX, 0, 156, 0 }, 156);
-    place(formant, { panelX + 156, 0, spanWidth(3) - 156, 0 }, 106);
+    screen.setBounds(kMargin, kTop, spanWidth(kColumns), kScreenHeight);
 
     auto x = kMargin;
     const auto placeKey = [&x] (juce::Component& key, int columns)

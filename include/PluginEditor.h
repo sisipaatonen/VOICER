@@ -30,14 +30,6 @@ private:
         VoicerRVCAudioProcessorEditor& editor;
     };
 
-    struct Knob
-    {
-        juce::Slider slider;
-        juce::Label name;
-        juce::Label value;
-        std::unique_ptr<juce::SliderParameterAttachment> attachment;
-    };
-
     void timerCallback() override;
     void refreshVoices();
     void refreshKeys();
@@ -47,7 +39,6 @@ private:
     void openModelMaker();
     void confirmClear();
     void copyLog();
-    void setUpKnob(Knob&, juce::RangedAudioParameter&, int decimals, const juce::String& name, const juce::String& help);
 
     std::pair<juce::String, juce::String> getMessage() const;   // headline, detail
 
@@ -63,7 +54,6 @@ private:
     int ticks = 0;
 
     Screen screen { *this };
-    Knob pitch, formant;
     voicer::ui::Key previousKey { "caret-left", "Previous" };
     voicer::ui::Key nextKey { "caret-right", "Next" };
     voicer::ui::Key recordKey { "record", "Record", true };

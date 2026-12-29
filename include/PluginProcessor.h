@@ -24,7 +24,7 @@ public:
         ready       // at least one converted take is on the timeline
     };
 
-    static constexpr int kOverviewSize = 96;
+    static constexpr int kOverviewSize = 156;
     using Overview = std::array<float, kOverviewSize>;
 
     VoicerRVCAudioProcessor();
@@ -61,7 +61,7 @@ public:
 
     void toggleRecording();     // arm, stop recording, or cancel, depending on the stage
     bool canConvertAgain() const;
-    void convertAgain();        // replaces the last take, using the current voice and knobs
+    void convertAgain();        // replaces the last take, using the current voice
     void clearTakes();
 
     Stage getStage() const { return stage.load(); }
@@ -74,9 +74,6 @@ public:
 
     juce::String getError() const;        // empty when all is well
     juce::String getDiagnostics() const;  // text for a bug report
-
-    juce::AudioParameterInt* pitch = nullptr;
-    juce::AudioParameterFloat* formant = nullptr;
 
 private:
     static constexpr double kMaxTakeSeconds = 20.0 * 60.0;

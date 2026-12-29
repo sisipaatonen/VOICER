@@ -64,21 +64,10 @@ public:
         command.addArray({ "--input_wav",  inputWav.getFile().getFullPathName(),
                            "--output_wav", outputWav.getFile().getFullPathName(),
                            "--pth_path",   modelFile.getFullPathName(),
-                           "--pitch",      juce::String(options.pitchSemitones),
                            "--sid",        juce::String(juce::jmax(0, options.speakerId)) });
 
         if (indexFile.existsAsFile())
             command.addArray({ "--index_path", indexFile.getFullPathName() });
-
-        const auto formant = juce::jlimit(-4.0f, 4.0f, options.formantShiftSemitones);
-        if (std::abs(formant) >= 0.03f)
-        {
-            const auto quefrency = juce::jlimit(0.82f, 1.20f, std::pow(2.0f, formant / 12.0f));
-            const auto timbre = juce::jlimit(0.85f, 1.18f, 1.0f + formant * 0.05f);
-            command.addArray({ "--formant_shifting", "true",
-                               "--formant_qfrency",  juce::String(quefrency, 3),
-                               "--formant_timbre",   juce::String(timbre, 3) });
-        }
 
         // run_engine.sh writes everything to the log, so no pipe can fill up.
         juce::ChildProcess process;

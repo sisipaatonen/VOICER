@@ -153,7 +153,6 @@ void quickTests()
         check(isIdentical(daw.play(audio, 0), audio, 0, audio.getNumSamples()), "dry audio passes untouched");
         daw.stop();
 
-        *daw.plugin->pitch = 5;
         daw.plugin->toggleRecording();
         check(daw.plugin->getStage() == Stage::armed, "arms");
         daw.play(audio, start);
@@ -183,7 +182,7 @@ void quickTests()
     {
         Daw daw;
         daw.plugin->setStateInformation(project.getData(), static_cast<int>(project.getSize()));
-        check(daw.plugin->getVoiceName() == "Anna" && daw.plugin->pitch->get() == 5, "voice and knobs come back");
+        check(daw.plugin->getVoiceName() == "Anna", "voice comes back");
         check(daw.plugin->getStage() == Stage::ready, "take comes back");
         check(largestDifference(daw.play(audio, start), audio, 0, audio.getNumSamples(), -1.0f) < 0.001f, "and plays in place");
 
@@ -392,7 +391,6 @@ void snapshots(const juce::File& folder)
     if (const auto voice = voicer::VoiceLibrary::find("STIG"))
         daw.plugin->selectVoice(*voice);
     save(daw, "1-ready");
-    *daw.plugin->pitch = 3;
     daw.plugin->toggleRecording();
     save(daw, "2-armed");
     daw.play(audio, 0);

@@ -156,46 +156,6 @@ LookAndFeel::LookAndFeel()
     setColour(juce::TooltipWindow::outlineColourId, colour::ink);
 }
 
-void LookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height, float position,
-                                   float startAngle, float endAngle, juce::Slider& slider)
-{
-    const auto area = juce::Rectangle<int>(x, y, width, height).toFloat();
-    const auto centre = area.getCentre();
-    const auto radius = juce::jmin(area.getWidth(), area.getHeight()) * 0.5f;
-    const auto capRadius = radius - 12.0f;
-
-    // One mark per detent, with longer marks at both ends and in the middle.
-    constexpr int marks = 24;
-    for (int i = 0; i <= marks; ++i)
-    {
-        const auto angle = startAngle + (endAngle - startAngle) * static_cast<float>(i) / marks;
-        const auto isLong = i % (marks / 2) == 0;
-        g.setColour(isLong ? colour::ink : colour::inkSoft.withAlpha(0.6f));
-        g.drawLine({ centre.getPointOnCircumference(capRadius + 5.0f, angle),
-                     centre.getPointOnCircumference(capRadius + (isLong ? 12.0f : 9.0f), angle) },
-                   isLong ? 1.6f : 1.0f);
-    }
-
-    const auto cap = juce::Rectangle<float>(capRadius * 2.0f, capRadius * 2.0f).withCentre(centre);
-    g.setColour(colour::bodyLine.darker(0.25f));
-    g.fillEllipse(cap.translated(0.0f, 3.0f));
-    g.setColour(slider.isMouseOverOrDragging() ? colour::key.brighter(0.3f) : colour::key);
-    g.fillEllipse(cap);
-    g.setColour(colour::bodyLine);
-    g.drawEllipse(cap.reduced(capRadius * 0.2f), 1.0f);
-
-    const auto angle = startAngle + (endAngle - startAngle) * position;
-    g.setColour(colour::accent);
-    g.drawLine({ centre.getPointOnCircumference(capRadius * 0.38f, angle),
-                 centre.getPointOnCircumference(capRadius * 0.92f, angle) }, 4.0f);
-
-    if (slider.hasKeyboardFocus(true))
-    {
-        g.setColour(colour::ink);
-        g.drawEllipse(cap.reduced(2.0f), 1.5f);
-    }
-}
-
 void LookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& button, const juce::Colour&,
                                        bool isOver, bool isDown)
 {

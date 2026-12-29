@@ -15,7 +15,6 @@ public:
         int speakerId = 0;
         int profile = 0;
         double sampleRate = 44100.0;
-        int pitchSemitones = 0;
         float formantShiftSemitones = 0.0f;
     };
 

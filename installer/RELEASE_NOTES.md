@@ -11,7 +11,7 @@ Settings → Privacy & Security* and click **Open Anyway**.
 **New since the private betas**
 - The installer contains everything. Nothing is downloaded or set up afterwards.
 - The STIG voice is included.
-- New interface, with pitch and formant knobs, Redo, Clear, and Copy log for bug reports.
+- New interface, with a large waveform display, Redo, Clear, and Copy log for bug reports.
 - Removing the plugin during a conversion no longer freezes the DAW.
 
 VOICER is free for non-commercial use. Please report problems under Issues, and paste what

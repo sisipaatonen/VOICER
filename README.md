@@ -25,9 +25,7 @@ Units, such as Logic Pro or GarageBand.
 3. Wait for the conversion. The first one after installing takes longer.
 4. Play the part again to hear the new voice.
 
-**Pitch** moves the converted voice in semitones. Try +12 or -12 when your voice and the
-target voice are an octave apart. **Redo** converts the last take again after you change
-the voice or the knobs.
+**Redo** converts the last take again after you change the voice.
 
 ### Add a voice
 

@@ -132,13 +132,6 @@ VoicerRVCAudioProcessor::VoicerRVCAudioProcessor()
                                       .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       Thread("VOICER conversion")
 {
-    addParameter(pitch = new juce::AudioParameterInt(
-        { "pitch", 1 }, "Pitch", -24, 24, 0,
-        juce::AudioParameterIntAttributes().withLabel("st").withAutomatable(false)));
-    addParameter(formant = new juce::AudioParameterFloat(
-        { "formant", 1 }, "Formant", { -4.0f, 4.0f, 0.1f }, 0.0f,
-        juce::AudioParameterFloatAttributes().withLabel("st").withAutomatable(false)));
-
     // A fresh instance starts with the first voice, so it is ready to record.
     if (const auto voices = voicer::VoiceLibrary::list(); ! voices.empty())
         voice = voices.front();
@@ -529,8 +522,6 @@ void VoicerRVCAudioProcessor::convert(std::shared_ptr<const Clip> dry, bool repl
 
     voicer::ModelEngine::RuntimeOptions options;
     options.sampleRate = dry->sampleRate;
-    options.pitchSemitones = pitch->get();
-    options.formantShiftSemitones = formant->get();
 
     std::vector<float> output;
     auto converted = engine->loadModel(usedVoice.file, dry->sampleRate);
@@ -759,7 +750,6 @@ juce::String VoicerRVCAudioProcessor::getDiagnostics() const
          << "Host: " << juce::PluginHostType().getHostDescription() << ", " << currentSampleRate.load() << " Hz\n"
          << "Engine: " << (voicer::paths::isEngineInstalled() ? engineVersion : juce::String("missing")) << "\n"
          << "Voice: " << (current.name.isEmpty() ? juce::String("none") : current.file.getFullPathName()) << "\n"
-         << "Pitch " << pitch->get() << ", formant " << formant->get() << "\n"
          << "Stage: " << stageNames[static_cast<int>(stage.load())] << ", takes: " << getNumTakes() << "\n"
          << "Error: " << (getError().isEmpty() ? juce::String("none") : getError()) << "\n";
 
@@ -777,8 +767,6 @@ void VoicerRVCAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     juce::ValueTree state("VOICERSTATE");
     state.setProperty("stateVersion", 5, nullptr);
-    state.setProperty("pitch", pitch->get(), nullptr);
-    state.setProperty("formant", formant->get(), nullptr);
     {
         const std::scoped_lock lock(infoMutex);
         state.setProperty("modelName", voice.name, nullptr);
@@ -823,9 +811,6 @@ void VoicerRVCAudioProcessor::setStateInformation(const void* data, int sizeInBy
     const auto state = juce::ValueTree::fromXml(*xml);
     if (! state.hasType("VOICERSTATE"))
         return;
-
-    *pitch = static_cast<int>(state.getProperty("pitch", 0));
-    *formant = static_cast<float>(state.getProperty("formant", 0.0f));
 
     // The project may come from another Mac, so the name matters more than the path.
     juce::String problem;
