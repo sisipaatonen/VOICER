@@ -3,7 +3,6 @@ name: Build VOICER
 on:
   push:
     branches: [main, "claude/**"]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -146,7 +145,7 @@ jobs:
           for file in voices/*_V[0-9].pth voices/*_V[0-9][0-9].pth; do
             if [[ -f "$file" ]]; then mv "$file" "${file%_V*}.pth"; fi
           done
-          if [[ "$GITHUB_REF" == refs/tags/* && ! -s voices/STIG.pth ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == push && ! -s voices/STIG.pth ]]; then
             echo "::error::A release has to include STIG. Attach STIG.pth or STIG_V1.pth to the release with the tag 'voices'."
             exit 1
           fi
@@ -272,9 +271,13 @@ jobs:
         if: always()
         with: { name: "audio-${{ matrix.runner }}", path: "*.wav", if-no-files-found: ignore, retention-days: 14 }
 
+  # Prepares a hidden draft for the version in VERSION, or refreshes it. GitHub adds
+  # the tag when someone publishes the draft. A published version is never changed.
   release:
     name: Draft release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/great-planck-xym8hp')
     needs: clean-mac
     runs-on: ubuntu-latest
     permissions: { contents: write }
@@ -282,12 +285,21 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { pattern: installer-*, merge-multiple: true, path: dist }
-      - name: Create the draft
+      - name: Create or refresh the draft
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           version="$(head -1 VERSION)"
-          test "$GITHUB_REF_NAME" = "v$version"
+          tag="v$version"
           sed "s/@VERSION@/$version/g" installer/RELEASE_NOTES.md > notes.md
-          (cd dist && sha256sum *.pkg > SHA256SUMS.txt)
-          gh release create "$GITHUB_REF_NAME" dist/* --draft --prerelease \
-            --title "VOICER $version" --notes-file notes.md
+          (cd dist && ls -lh && sha256sum *.pkg > SHA256SUMS.txt)
+          draft="$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$tag\") | .isDraft")"
+          case "$draft" in
+            "")
+              gh release create "$tag" dist/* --draft --prerelease --target "$GITHUB_SHA" \
+                --title "VOICER $version" --notes-file notes.md ;;
+            true)
+              gh release upload "$tag" dist/* --clobber
+              gh release edit "$tag" --draft --target "$GITHUB_SHA" --notes-file notes.md ;;
+            *)
+              echo "::notice::$tag is already published. Raise VERSION to release again." ;;
+          esac

@@ -73,8 +73,9 @@ validates the plugin, and converts real speech with it.
 ### Release a version
 
 1. Attach the voices to include (`.pth` files) to the release with the tag `voices`.
-2. Change `VERSION`, commit, and push a tag with the same name, such as `v1.1.0-beta.1`.
-3. Actions creates a draft release with both installers. Read it, then publish it.
+2. Change `VERSION` and push to `main`. When every test passes, Actions prepares a draft
+   release with both installers. Only people with write access see it.
+3. Try the installer, read the draft, and publish it. GitHub adds the tag.
 
 To sign the installer, add these repository secrets: `APPLE_CERTIFICATES_P12` (base64, with
 the Developer ID Application and Installer certificates), `APPLE_CERTIFICATES_PASSWORD`,
