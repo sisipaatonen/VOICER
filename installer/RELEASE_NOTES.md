@@ -4,7 +4,8 @@ The first public beta of VOICER, an Audio Unit plugin that turns a vocal into an
 - Apple Silicon (M1 and later): `VOICER-@VERSION@-Apple-Silicon.pkg`
 - Intel Macs: `VOICER-@VERSION@-Intel.pkg`
 
-You need macOS 12 or later. macOS may say it can't verify the developer. Open *System
+You need macOS 12 or later. This beta was tested on macOS 15 and 26, so please report how it
+runs on macOS 12, 13 and 14. macOS may say it can't verify the developer. Open *System
 Settings → Privacy & Security* and click **Open Anyway**.
 
 **New since the private betas**

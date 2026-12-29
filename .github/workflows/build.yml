@@ -182,6 +182,7 @@ jobs:
         run: |
           tar -xf plugin.tar
           mkdir bundle && zstd -dc engine-${{ matrix.arch }}.tar.zst | tar -C bundle -xf - && rm engine-*.zst
+          installer/check_macos_version.sh 12 bundle/engine build/VoicerRVC_artefacts build/VoicerModelMaker_artefacts
           installer/build_pkg.sh --engine bundle/engine --build build --voices voices --out dist
 
       - uses: actions/upload-artifact@v4
@@ -191,6 +192,8 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  # GitHub no longer offers Macs older than macOS 15. For those, the installer job
+  # checks that every file is built for macOS 12 or later.
   clean-mac:
     name: Clean Mac (${{ matrix.runner }})
     needs: installer
@@ -198,7 +201,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: arm64, runner: macos-14 }
           - { arch: arm64, runner: macos-15, train: true }
           - { arch: arm64, runner: macos-26 }
           - { arch: x86_64, runner: macos-15-intel }
