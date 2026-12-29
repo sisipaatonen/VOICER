@@ -18,9 +18,29 @@ import traceback
 
 
 def default_rvc_root() -> str:
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    project_root = os.path.dirname(script_dir)
-    return os.path.join(project_root, ".tmp", "rvc-cli")
+    engine_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(engine_dir, "rvc")
+
+
+def prepare_workspace(rvc_root: str, workspace: str) -> str:
+    """Copy rvc-cli to a writable folder and return its path.
+
+    rvc-cli writes its logs and checkpoints next to its own code, but the
+    installed engine is read-only. The large base models are linked, not copied.
+    """
+    root = os.path.join(workspace, "rvc-cli")
+    if os.path.isdir(root):
+        # Left over from an earlier VOICER version or training run.
+        shutil.rmtree(root)
+    shutil.copytree(
+        rvc_root,
+        root,
+        ignore=lambda folder, _names: (
+            {"models"} if folder == os.path.join(rvc_root, "rvc") else set()
+        ),
+    )
+    os.symlink(os.path.join(rvc_root, "rvc", "models"), os.path.join(root, "rvc", "models"))
+    return root
 
 
 def parse_args() -> argparse.Namespace:
@@ -28,7 +48,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dataset_path", required=True, help="Folder with source audio")
     parser.add_argument("--model_name", required=True, help="Model name")
     parser.add_argument("--models_dir", required=True, help="Destination models directory")
-    parser.add_argument("--rvc_root", default=default_rvc_root(), help="rvc-cli repository root")
+    parser.add_argument("--rvc_root", default=default_rvc_root(), help="Installed rvc-cli folder")
+    parser.add_argument("--workspace", required=True, help="Writable folder for training files")
     parser.add_argument("--python_exe", default=sys.executable or "python3", help="Python executable")
     parser.add_argument("--sample_rate", type=int, choices=[32000, 40000, 48000], default=40000)
     parser.add_argument("--epochs", type=int, default=250)
@@ -37,7 +58,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--f0_method", default="rmvpe", choices=["rmvpe", "crepe", "crepe-tiny"])
     parser.add_argument("--index_algorithm", default="Auto", choices=["Auto", "Faiss", "KMeans"])
     parser.add_argument("--cpu_cores", type=int, default=max(1, (os.cpu_count() or 4) // 2))
-    parser.add_argument("--skip_prerequisites", action="store_true")
     parser.add_argument("--log_file", default="", help="Optional log file path")
     return parser.parse_args()
 
@@ -173,20 +193,6 @@ def training_prerequisites_ready(rvc_root: str, sample_rate: int) -> bool:
     return all(os.path.isfile(path) for path in required)
 
 
-def ensure_assets_config(rvc_root: str) -> None:
-    assets_dir = os.path.join(rvc_root, "assets")
-    config_path = os.path.join(assets_dir, "config.json")
-    if os.path.isfile(config_path):
-        return
-
-    os.makedirs(assets_dir, exist_ok=True)
-    payload = {"model_author": "VOICER"}
-    with open(config_path, "w", encoding="utf-8") as handle:
-        import json
-
-        json.dump(payload, handle, indent=2)
-
-
 def main() -> int:
     args = parse_args()
     log_handle = None
@@ -211,7 +217,13 @@ def main() -> int:
             raise FileNotFoundError(f"rvc_cli.py not found: {rvc_cli}")
 
         os.makedirs(models_dir, exist_ok=True)
-        ensure_assets_config(rvc_root)
+        if not training_prerequisites_ready(rvc_root, args.sample_rate):
+            raise FileNotFoundError(
+                "The base models are missing. Run the VOICER installer again."
+            )
+
+        rvc_root = prepare_workspace(rvc_root, os.path.abspath(args.workspace))
+        rvc_cli = os.path.join(rvc_root, "rvc_cli.py")
 
         if log_file:
             log_dir = os.path.dirname(log_file)
@@ -235,37 +247,6 @@ def main() -> int:
                 else:
                     print(warning)
                 extract_gpu = "-"
-
-        should_install_prereqs = not args.skip_prerequisites and not training_prerequisites_ready(
-            rvc_root,
-            args.sample_rate,
-        )
-        if should_install_prereqs:
-            code, logs = run_command(
-                [
-                    args.python_exe,
-                    rvc_cli,
-                    "prerequisites",
-                    "--pretraineds_hifigan",
-                    "true",
-                    "--models",
-                    "true",
-                    "--exe",
-                    "false",
-                ],
-                cwd=rvc_root,
-                log_handle=log_handle,
-            )
-            if code != 0:
-                snippet = tail(logs) if logs else read_log_tail(log_file)
-                raise RuntimeError(f"prerequisites step failed\n{snippet}")
-        else:
-            note = "[voicer] prerequisites already present, skipping download step."
-            if log_handle is not None:
-                log_handle.write(note + "\n")
-                log_handle.flush()
-            else:
-                print(note)
 
         code, logs = run_command(
             [
@@ -468,24 +449,23 @@ def main() -> int:
                 index_src = locate_index_file(exp_dir, model_name) or ""
 
             if not index_src:
-                index_snippet = tail(index_logs) if index_logs else read_log_tail(log_file)
-                if train_failed:
-                    raise RuntimeError(
-                        "train step failed and index recovery failed\n"
-                        f"{train_failure_snippet}\n{index_snippet}"
-                    )
-                raise RuntimeError(f"could not locate or build .index in {exp_dir}\n{index_snippet}")
+                # Conversion works without an index, so keep the trained voice.
+                print("[voicer] no index was built; exporting the voice without one")
+                print(tail(index_logs) if index_logs else read_log_tail(log_file))
 
         pth_dst = os.path.join(models_dir, f"{model_name}.pth")
         index_dst = os.path.join(models_dir, f"{model_name}.index")
         shutil.copy2(pth_src, pth_dst)
-        shutil.copy2(index_src, index_dst)
+        if index_src:
+            shutil.copy2(index_src, index_dst)
+        # Checkpoints take gigabytes and are useless once the voice is exported.
+        shutil.rmtree(rvc_root, ignore_errors=True)
 
         if train_failed:
-            print(f"[voicer] training partially recovered from checkpoints")
+            print("[voicer] training partially recovered from checkpoints")
             print(f"[voicer] original train failure tail:\n{train_failure_snippet}")
         else:
-            print(f"[voicer] training completed")
+            print("[voicer] training completed")
         print(f"[voicer] pth={pth_dst}")
         print(f"[voicer] index={index_dst}")
         return 0

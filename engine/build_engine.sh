@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Build the self-contained VOICER engine: Python, PyTorch, rvc-cli and the base
+# models in one relocatable folder. The installer ships this folder as is, so
+# users never download or compile anything.
+#
+#   engine/build_engine.sh [output dir]     default: build/engine
+#
+# Needs macOS, uv, git and curl. Builds for the Mac it runs on.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "${HERE}/.." && pwd)"
+OUT="${1:-${ROOT}/build/engine}"
+
+PYTHON_VERSION="3.11.15"
+RVC_CLI_COMMIT="1e57f1e7ace007c0164f7e33417301dfde2bb417"
+MODELS_URL="https://huggingface.co/IAHispano/Applio/resolve/main/Resources"
+
+[[ "$(uname -s)" == "Darwin" ]] || { echo "The engine has to be built on macOS." >&2; exit 1; }
+case "$(uname -m)" in
+  arm64)  ARCH=arm64;  PY_ARCH=aarch64 ;;
+  x86_64) ARCH=x86_64; PY_ARCH=x86_64 ;;
+  *) echo "Unsupported Mac: $(uname -m)" >&2; exit 1 ;;
+esac
+
+rm -rf "${OUT}"
+mkdir -p "${OUT}"
+WORK="$(mktemp -d)"
+trap 'rm -rf "${WORK}"' EXIT
+
+echo "==> Python ${PYTHON_VERSION} (${ARCH})"
+uv python install --no-bin --install-dir "${WORK}/python" \
+  "cpython-${PYTHON_VERSION}-macos-${PY_ARCH}-none"
+cp -R "${WORK}/python/cpython-${PYTHON_VERSION}-macos-${PY_ARCH}-none" "${OUT}/python"
+PY="${OUT}/python/bin/python3"
+rm -f "${OUT}"/python/lib/python3.*/EXTERNALLY-MANAGED
+
+echo "==> Packages"
+uv pip install --python "${PY}" --require-hashes --link-mode copy \
+  -r "${HERE}/requirements-${ARCH}.lock"
+
+echo "==> rvc-cli"
+git init -q "${WORK}/rvc-cli"
+git -C "${WORK}/rvc-cli" fetch -q --depth 1 https://github.com/blaisewf/rvc-cli.git "${RVC_CLI_COMMIT}"
+git -C "${WORK}/rvc-cli" checkout -q FETCH_HEAD
+mkdir -p "${OUT}/rvc/assets"
+cp -R "${WORK}/rvc-cli/rvc" "${WORK}/rvc-cli/rvc_cli.py" "${WORK}/rvc-cli/logs" \
+      "${WORK}/rvc-cli/LICENSE" "${OUT}/rvc/"
+echo '{"model_author": "VOICER"}' > "${OUT}/rvc/assets/config.json"
+
+echo "==> Base models"
+fetch() {
+  local remote="$1" dest="${OUT}/rvc/rvc/models/$2" expected
+  mkdir -p "$(dirname "${dest}")"
+  curl -fsSL --retry 5 --retry-all-errors -o "${dest}" "${MODELS_URL}/${remote}"
+  expected="$(awk -v f="$2" '$2 == f {print $1}' "${HERE}/models.sha256")"
+  if [[ -z "${expected}" ]]; then
+    echo "NOT PINNED $(shasum -a 256 "${dest}" | awk '{print $1}')  $2"
+    UNPINNED=1
+  else
+    echo "${expected}  ${dest}" | shasum -a 256 -c -
+  fi
+}
+UNPINNED=0
+fetch embedders/contentvec/pytorch_model.bin embedders/contentvec/pytorch_model.bin
+fetch embedders/contentvec/config.json       embedders/contentvec/config.json
+fetch predictors/rmvpe.pt                    predictors/rmvpe.pt
+fetch pretrained_v2/f0G40k.pth               pretraineds/hifi-gan/f0G40k.pth
+fetch pretrained_v2/f0D40k.pth               pretraineds/hifi-gan/f0D40k.pth
+if [[ "${UNPINNED}" == 1 && -z "${VOICER_ALLOW_UNPINNED:-}" ]]; then
+  echo "Add the hashes above to engine/models.sha256 (or set VOICER_ALLOW_UNPINNED=1)." >&2
+  exit 1
+fi
+
+echo "==> Bridge scripts"
+mkdir -p "${OUT}/bridge"
+cp "${HERE}"/rvc_*_bridge.py "${HERE}/run_engine.sh" "${OUT}/bridge/"
+chmod +x "${OUT}/bridge/run_engine.sh"
+{ cat "${ROOT}/VERSION"; echo "${ARCH}"; } > "${OUT}/VERSION"
+
+echo "==> Trim and precompile"
+rm -rf "${OUT}"/python/share "${OUT}"/python/lib/{tcl,tk,itcl,thread}* \
+       "${OUT}"/python/lib/python3.*/{idlelib,test,turtledemo,ensurepip}
+find "${OUT}" -name "*.a" -path "*/config-*" -delete
+rm -rf "${OUT}"/python/lib/python3.*/site-packages/torch/include
+# The install folder is read-only for users, so bytecode has to ship with it.
+"${PY}" -m compileall -q -j 0 --invalidation-mode unchecked-hash "${OUT}/python/lib" "${OUT}/rvc" "${OUT}/bridge" || true
+
+du -sh "${OUT}" "${OUT}"/*

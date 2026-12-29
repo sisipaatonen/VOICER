@@ -1,0 +1,66 @@
+name: Build VOICER
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    name: Engine (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-15 }
+          - { arch: x86_64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Look for a finished engine
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: engine-${{ matrix.arch }}.tar.zst
+          key: engine-${{ matrix.arch }}-${{ hashFiles('engine/**', 'VERSION') }}
+
+      - name: Install uv
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: python3 -m pip install --break-system-packages uv==0.11.32
+
+      - name: Build the engine
+        if: steps.cache.outputs.cache-hit != 'true'
+        env: { VOICER_ALLOW_UNPINNED: "1" }
+        run: engine/build_engine.sh "$RUNNER_TEMP/engine dir/engine"
+
+      - name: Convert real speech with it
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          engine="$RUNNER_TEMP/engine dir/engine"
+          python="$engine/python/bin/python3"
+          say -o "$RUNNER_TEMP/speech.aiff" "The quick brown fox jumps over the lazy dog, and then it sings a long song."
+          afconvert -f WAVE -d LEI24@44100 "$RUNNER_TEMP/speech.aiff" "$RUNNER_TEMP/speech.wav"
+          "$python" engine/make_test_voice.py "$engine" "$RUNNER_TEMP/test_voice.pth"
+          "$python" engine/self_test.py "$engine" "$RUNNER_TEMP/speech.wav" "$RUNNER_TEMP/test_voice.pth" "$RUNNER_TEMP/out"
+
+      - name: Pack
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: tar -C "$RUNNER_TEMP/engine dir" -cf - engine | zstd -T0 -10 -o engine-${{ matrix.arch }}.tar.zst && ls -lh engine-*.zst
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-${{ matrix.arch }}
+          path: engine-${{ matrix.arch }}.tar.zst
+          compression-level: 0
+          retention-days: 3

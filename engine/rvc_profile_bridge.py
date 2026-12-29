@@ -11,21 +11,44 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
+import signal
 import subprocess
 import sys
+import threading
+import time
 import traceback
 from datetime import datetime, timezone
 
 
 def default_rvc_root() -> str:
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    project_root = os.path.dirname(script_dir)
-    return os.path.join(project_root, ".tmp", "rvc-cli")
+    engine_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(engine_dir, "rvc")
 
 
 def default_train_bridge() -> str:
     script_dir = os.path.dirname(os.path.abspath(__file__))
     return os.path.join(script_dir, "rvc_train_bridge.py")
+
+
+def stop_with_app(cancel_file: str, workspace: str) -> None:
+    """Stop training when the user cancels or Model Maker goes away.
+
+    rvc-cli starts several layers of child processes. They all share this
+    script's process group, so one signal ends every one of them.
+    """
+    if os.getpgrp() != os.getpid():
+        os.setpgrp()
+    parent = os.getppid()
+
+    def watch() -> None:
+        while True:
+            if (cancel_file and os.path.exists(cancel_file)) or os.getppid() != parent:
+                shutil.rmtree(workspace, ignore_errors=True)
+                os.killpg(os.getpgrp(), signal.SIGKILL)
+            time.sleep(0.5)
+
+    threading.Thread(target=watch, daemon=True).start()
 
 
 def parse_args() -> argparse.Namespace:
@@ -42,7 +65,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--f0_method", default="rmvpe", choices=["rmvpe", "crepe", "crepe-tiny"])
     parser.add_argument("--index_algorithm", default="Auto", choices=["Auto", "Faiss", "KMeans"])
     parser.add_argument("--cpu_cores", type=int, default=max(1, (os.cpu_count() or 4) // 2))
-    parser.add_argument("--skip_prerequisites", action="store_true")
+    parser.add_argument("--workspace", required=True, help="Writable folder for training files")
+    parser.add_argument("--cancel_file", default="", help="Training stops when this file appears")
     parser.add_argument("--log_file", default="", help="Optional log file path")
     parser.add_argument("--train_bridge", default=default_train_bridge(), help="Path to rvc_train_bridge.py")
     return parser.parse_args()
@@ -51,7 +75,6 @@ def parse_args() -> argparse.Namespace:
 def write_profile_metadata(
     metadata_path: str,
     model_name: str,
-    dataset_path: str,
     sample_rate: int,
     f0_method: str,
     index_algorithm: str,
@@ -62,7 +85,6 @@ def write_profile_metadata(
         "format": "voicer_rvc_profile_v1",
         "model_name": model_name,
         "created_utc": datetime.now(timezone.utc).isoformat(),
-        "dataset_path": dataset_path,
         "sample_rate": sample_rate,
         "f0_method": f0_method,
         "index_algorithm": index_algorithm,
@@ -76,6 +98,7 @@ def write_profile_metadata(
 
 def main() -> int:
     args = parse_args()
+    stop_with_app(args.cancel_file, os.path.abspath(args.workspace))
 
     try:
         dataset_path = os.path.abspath(args.dataset_path)
@@ -109,6 +132,8 @@ def main() -> int:
             models_dir,
             "--rvc_root",
             rvc_root,
+            "--workspace",
+            os.path.abspath(args.workspace),
             "--sample_rate",
             str(args.sample_rate),
             "--epochs",
@@ -124,8 +149,6 @@ def main() -> int:
             "--cpu_cores",
             str(max(1, args.cpu_cores)),
         ]
-        if args.skip_prerequisites:
-            command.append("--skip_prerequisites")
         if log_file:
             command.extend(["--log_file", log_file])
 
@@ -136,17 +159,13 @@ def main() -> int:
 
         pth_path = os.path.join(models_dir, f"{model_name}.pth")
         index_path = os.path.join(models_dir, f"{model_name}.index")
-        if not os.path.isfile(pth_path) or not os.path.isfile(index_path):
-            raise FileNotFoundError(
-                "quick profile output missing:\n"
-                f"{pth_path}\n{index_path}"
-            )
+        if not os.path.isfile(pth_path):
+            raise FileNotFoundError(f"quick profile output missing: {pth_path}")
 
         meta_path = os.path.join(models_dir, f"{model_name}.rvc_profile.json")
         write_profile_metadata(
             meta_path,
             model_name=model_name,
-            dataset_path=dataset_path,
             sample_rate=args.sample_rate,
             f0_method=args.f0_method,
             index_algorithm=args.index_algorithm,
