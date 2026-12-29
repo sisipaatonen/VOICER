@@ -41,7 +41,6 @@ jobs:
 
       - name: Build the engine
         if: steps.cache.outputs.cache-hit != 'true'
-        env: { VOICER_ALLOW_UNPINNED: "1" }
         run: engine/build_engine.sh "$RUNNER_TEMP/engine dir/engine"
 
       - name: Convert real speech with it
@@ -64,3 +63,209 @@ jobs:
           path: engine-${{ matrix.arch }}.tar.zst
           compression-level: 0
           retention-days: 3
+
+  plugin:
+    name: Plugin and Model Maker
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build for both processors
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j"$(sysctl -n hw.ncpu)"
+
+      - name: Check that it runs on other Macs
+        run: |
+          cd build
+          for file in "VoicerRVC_artefacts/Release/AU/Voicer RVC.component/Contents/MacOS/Voicer RVC" \
+                      "VoicerModelMaker_artefacts/Release/Voicer Model Maker.app/Contents/MacOS/Voicer Model Maker"; do
+            lipo "$file" -verify_arch arm64 x86_64
+            test "$(vtool -show-build "$file" | awk '$1 == "minos" {print $2}' | sort -u)" = "12.0"
+            ! otool -L "$file" | tail -n +2 | grep -vE "architecture|/System/|/usr/lib/"
+          done
+
+      - name: Test a session with a stand-in engine
+        run: |
+          export VOICER_ENGINE_DIR="$RUNNER_TEMP/fake engine" VOICER_USER_DIR="$RUNNER_TEMP/voicer-test"
+          export VOICER_FACTORY_VOICES_DIR="$RUNNER_TEMP/none" VOICER_CACHE="$RUNNER_TEMP/cache"
+          tests/make_fake_engine.sh "$VOICER_ENGINE_DIR"
+          build/voicer-test-host quick
+          touch "$VOICER_USER_DIR/voices/STIG.pth"
+          build/voicer-test-host snapshots snapshots
+
+      - name: Pack
+        run: tar -cf plugin.tar build/voicer-test-host build/VoicerRVC_artefacts/Release/AU build/VoicerModelMaker_artefacts/Release
+
+      - uses: actions/upload-artifact@v4
+        with: { name: plugin, path: plugin.tar, retention-days: 3 }
+      - uses: actions/upload-artifact@v4
+        with: { name: snapshots, path: snapshots, retention-days: 14 }
+
+  installer:
+    name: Installer (${{ matrix.arch }})
+    needs: [engine, plugin]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      HAS_CERTIFICATES: ${{ secrets.APPLE_CERTIFICATES_P12 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: "engine-${{ matrix.arch }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: plugin }
+
+      - name: Get the voices
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p voices
+          gh release download voices --pattern "*.pth" --dir voices || echo "::warning::No voices attached to the release 'voices'"
+          if [[ "$GITHUB_REF" == refs/tags/* && ! -s voices/STIG.pth ]]; then
+            echo "::error::A release has to include STIG.pth. Attach it to the release with the tag 'voices'."
+            exit 1
+          fi
+
+      - name: Import the signing certificates
+        if: env.HAS_CERTIFICATES == 'true'
+        env:
+          CERTIFICATES: ${{ secrets.APPLE_CERTIFICATES_P12 }}
+          PASSWORD: ${{ secrets.APPLE_CERTIFICATES_PASSWORD }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          secret="$(uuidgen)"
+          security create-keychain -p "$secret" "$keychain"
+          security set-keychain-settings -t 3600 "$keychain"
+          security unlock-keychain -p "$secret" "$keychain"
+          echo "$CERTIFICATES" | base64 --decode > "$RUNNER_TEMP/certificates.p12"
+          security import "$RUNNER_TEMP/certificates.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign -T /usr/bin/productbuild
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$secret" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm "$RUNNER_TEMP/certificates.p12"
+          if [[ -n "$NOTARY_KEY_P8" ]]; then
+            echo "$NOTARY_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+            echo "NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build the installer
+        env:
+          DEVELOPER_ID_APPLICATION: ${{ secrets.DEVELOPER_ID_APPLICATION }}
+          DEVELOPER_ID_INSTALLER: ${{ secrets.DEVELOPER_ID_INSTALLER }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          tar -xf plugin.tar
+          mkdir bundle && zstd -dc engine-${{ matrix.arch }}.tar.zst | tar -C bundle -xf - && rm engine-*.zst
+          installer/build_pkg.sh --engine bundle/engine --build build --voices voices --out dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.arch }}
+          path: dist/*.pkg
+          compression-level: 0
+          retention-days: 7
+
+  clean-mac:
+    name: Clean Mac (${{ matrix.runner }})
+    needs: installer
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-14 }
+          - { arch: arm64, runner: macos-15, train: true }
+          - { arch: arm64, runner: macos-26 }
+          - { arch: x86_64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      ENGINE: /Library/Application Support/VOICER/engine
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: "installer-${{ matrix.arch }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: plugin }
+      - uses: actions/checkout@v4
+        with: { path: source }
+
+      - name: Install like a user would
+        run: |
+          sudo rm -f /opt/homebrew/bin/python3 /usr/local/bin/python3
+          sudo installer -pkg VOICER-*.pkg -target / -verboseR | tail -5
+          rm VOICER-*.pkg
+          ls -l "/Library/Audio/Plug-Ins/Components" "/Applications/Voicer Model Maker.app/Contents/MacOS" "/Library/Application Support/VOICER"
+
+      - name: Apple's Audio Unit validation
+        run: auval -v aufx VCRV VOCR
+
+      - name: Record, convert and play in a test DAW, without network access
+        run: |
+          tar -xf plugin.tar
+          if ! ls "/Library/Application Support/VOICER/voices/"*.pth 2>/dev/null; then
+            voices="$HOME/Library/Application Support/VOICER/voices"
+            mkdir -p "$voices"
+            "$ENGINE/python/bin/python3" source/engine/make_test_voice.py "$ENGINE" "$voices/Test.pth"
+          fi
+          say -o speech.aiff "The quick brown fox jumps over the lazy dog, and then it sings a long song."
+          afconvert -f WAVE -d LEI24@44100 speech.aiff speech.wav
+          sandbox-exec -p '(version 1)(allow default)(deny network*)' \
+            build/voicer-test-host session speech.wav converted.wav
+
+      - name: Open Model Maker
+        run: |
+          open -a "/Applications/Voicer Model Maker.app"
+          sleep 8
+          pgrep -x "Voicer Model Maker"
+          pkill -x "Voicer Model Maker"
+
+      - name: Train a small voice and use it
+        if: matrix.train
+        run: |
+          user="$HOME/Library/Application Support/VOICER"
+          mkdir -p "dataset with spaces/more" "$user/voices"
+          for i in 1 2 3 4 5 6; do
+            say -r $((140 + i * 10)) -o "dataset with spaces/more/$i.aiff" \
+              "Recording number $i. A voice needs many different sentences before it learns how a person speaks. The weather was calm this morning, so we walked along the shore and talked about music."
+          done
+          afconvert -f m4af -d aac "dataset with spaces/more/6.aiff" "dataset with spaces/7.m4a"
+          "$ENGINE/bridge/run_engine.sh" train.log rvc_profile_bridge.py \
+            --dataset_path "$PWD/dataset with spaces" --model_name Trained --models_dir "$user/voices" \
+            --workspace "$user/training/Trained" --epochs 1 --batch_size 2 \
+            || { tail -80 train.log; exit 1; }
+          tail -5 train.log
+          ls -l "$user/voices" "$user/training/Trained"
+          "$ENGINE/python/bin/python3" source/engine/self_test.py "$ENGINE" speech.wav "$user/voices/Trained.pth" out
+
+      - name: Show the last log
+        if: failure()
+        run: cat "$HOME/Library/Application Support/VOICER/logs/"*.log | tail -150
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "audio-${{ matrix.runner }}", path: "*.wav", if-no-files-found: ignore, retention-days: 14 }
+
+  release:
+    name: Draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: clean-mac
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: installer-*, merge-multiple: true, path: dist }
+      - name: Create the draft
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          version="$(head -1 VERSION)"
+          test "$GITHUB_REF_NAME" = "v$version"
+          sed "s/@VERSION@/$version/g" installer/RELEASE_NOTES.md > notes.md
+          (cd dist && sha256sum *.pkg > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --prerelease \
+            --title "VOICER $version" --notes-file notes.md

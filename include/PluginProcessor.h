@@ -1,22 +1,40 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <array>
 #include <atomic>
+#include <memory>
 #include <mutex>
-#include <thread>
+#include <vector>
 #include "ModelEngine.h"
+#include "VoiceLibrary.h"
 
-class VoicerRVCAudioProcessor final : public juce::AudioProcessor
+// Records a take from the track, converts it on a background thread, and plays
+// the result back at the same place on the DAW's timeline.
+class VoicerRVCAudioProcessor final : public juce::AudioProcessor,
+                                      private juce::Thread
 {
 public:
+    enum class Stage
+    {
+        idle,       // nothing recorded yet, or the last attempt was abandoned
+        armed,      // recording starts when the DAW plays
+        recording,
+        converting,
+        ready       // at least one converted take is on the timeline
+    };
+
+    static constexpr int kOverviewSize = 96;
+    using Overview = std::array<float, kOverviewSize>;
+
     VoicerRVCAudioProcessor();
     ~VoicerRVCAudioProcessor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
-    void releaseResources() override;
-
+    void releaseResources() override {}
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using juce::AudioProcessor::processBlock;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -36,92 +54,101 @@ public:
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
-    bool loadModel(const juce::File& file);
-    bool loadModelByName(const juce::String& modelName);
-    juce::StringArray getAvailableModelNames() const;
-    juce::StringArray getRecentModelNames(int maxCount = 12) const;
-    juce::File getModelsRootDirectory() const;
-    juce::String getStatusText() const;
-    juce::String getModelInfoText() const;
-    juce::String getTransferStateText() const;
-    double getCapturedSeconds() const;
-    double getRenderedSeconds() const;
-    bool hasLoadedModel() const { return loadedModelPath.existsAsFile(); }
-    bool isTransferEnabled() const { return transferArmed.load(); }
+    // Everything below is called from the message thread.
+    bool selectVoice(const voicer::Voice& voice);
+    bool importVoice(const juce::File& file);
+    juce::String getVoiceName() const;
 
-    void startTransfer();
-    bool launchModelMaker();
+    void toggleRecording();     // arm, stop recording, or cancel, depending on the stage
+    bool canConvertAgain() const;
+    void convertAgain();        // replaces the last take, using the current voice and knobs
+    void clearTakes();
+
+    Stage getStage() const { return stage.load(); }
+    bool isPlaying() const;
+    int getNumTakes() const;
+    double getTakeSeconds() const;        // length of the take in progress, or of the last one
+    double getConvertingSeconds() const;
+    Overview getOverview() const;         // level over time, for the display
+    float getPlayPosition() const;        // 0..1 within the last take, or -1
+
+    juce::String getError() const;        // empty when all is well
+    juce::String getDiagnostics() const;  // text for a bug report
+
+    juce::AudioParameterInt* pitch = nullptr;
+    juce::AudioParameterFloat* formant = nullptr;
 
 private:
-    enum class TransferState
-    {
-        live,
-        capturing,
-        rendering,
-        ready,
-        playing
-    };
+    static constexpr double kMaxTakeSeconds = 20.0 * 60.0;
 
-    enum class LoadedModelKind
+    // A stretch of audio and where it belongs. Never changes once it is shared.
+    struct Clip
     {
-        none,
-        localProfile,
-        onnxRvc,
-        rvcPth
-    };
-
-    struct RenderSegment
-    {
-        std::vector<float> mono;
+        std::vector<float> audio;
         double sampleRate = 0.0;
-        juce::int64 startSamplePos = 0;
-        bool timelineValid = false;
-        int playbackReadPos = 0;
+        juce::int64 start = 0;
+        bool onTimeline = false;    // false when the DAW reported no position
+        Overview overview {};
+    };
+
+    struct Take : Clip
+    {
         juce::String cacheId;
     };
 
-    void updateReportedLatency();
-    bool isHostTransportPlaying() const;
-    bool getHostTransportSamplePosition(juce::int64& outSamplePos, bool* outIsPlaying = nullptr) const;
-    void updateAutoTransferState(bool hostPlaying, bool hasHostSamplePos, juce::int64 hostSamplePos);
-    void renderCapturedAudioAsync();
-    void cancelRenderThread();
-    juce::String transferStateToString(TransferState state) const;
-    void setStatusText(const juce::String& text);
-    void setModelInfoText(const juce::String& text);
+    using TakeList = std::vector<std::shared_ptr<const Take>>;
 
-    std::unique_ptr<voicer::ModelEngine> activeEngine;
-    std::unique_ptr<voicer::ModelEngine> fallbackEngine;
+    void run() override;
+    void finishRecording();
+    void convert(std::shared_ptr<const Clip> dry, bool replaceLast);
+    bool renderWithProfile(voicer::ModelEngine&, const std::vector<float>& in, std::vector<float>& out);
 
-    juce::AudioBuffer<float> frameIn;
-    juce::AudioBuffer<float> frameOut;
+    void processRecording(const juce::AudioBuffer<float>&, bool playing, bool hasPosition, juce::int64 position);
+    void playTakes(juce::AudioBuffer<float>&, bool hasPosition, juce::int64 position);
 
-    std::vector<float> inputFifo;
-    std::vector<float> outputFifo;
+    std::shared_ptr<const TakeList> getTakes() const;
+    void setTakes(TakeList newTakes);
+    void setError(const juce::String& text);
 
-    int frameSize = 4096;
-    int hopSize = 128;
-    double currentSampleRate = 44100.0;
+    std::atomic<Stage> stage { Stage::idle };
+    std::atomic<double> currentSampleRate { 44100.0 };
 
-    juce::File loadedModelPath;
-    juce::File loadedAuxModelPath;
-    LoadedModelKind loadedModelKind = LoadedModelKind::none;
-    juce::String loadedModelName;
-    std::atomic<TransferState> transferState { TransferState::live };
-    std::atomic<bool> transferArmed { false };
-    std::atomic<bool> cancelRender { false };
-    bool wasHostPlaying = false;
+    // Recording. While the stage is "recording" the audio thread owns the buffer,
+    // and recordingLock guards the moment it is handed over.
+    juce::SpinLock recordingLock;
+    juce::HeapBlock<float> recordingBuffer;
+    int recordingCapacity = 0;
+    std::atomic<int> recordedSamples { 0 };
+    std::atomic<bool> stopRequested { false };
+    double recordingSampleRate = 0.0;
+    juce::int64 recordingStart = 0;
+    juce::int64 expectedPosition = 0;
+    bool recordingOnTimeline = false;
+    std::atomic<juce::uint32> lastBlockTime { 0 };
 
-    mutable std::mutex transferMutex;
-    std::vector<float> capturedMono;
-    std::vector<RenderSegment> renderedSegments;
-    juce::int64 captureStartSamplePos = 0;
-    bool captureTimelineValid = false;
-    std::thread renderThread;
+    std::array<std::atomic<float>, kOverviewSize> liveLevels {};
+    std::atomic<int> liveLevelIndex { 0 };
+    float levelPeak = 0.0f;
+    int levelSamples = 0;
 
-    mutable std::mutex statusMutex;
-    juce::String statusText = "No model loaded. Using pass-through.";
-    juce::String modelInfoText = "No model loaded.";
+    // Playback. The audio thread only holds takesLock while it copies the pointer.
+    mutable juce::SpinLock takesLock;
+    std::shared_ptr<const TakeList> takes = std::make_shared<const TakeList>();
+    std::vector<std::shared_ptr<const TakeList>> retiredTakes;   // freed off the audio thread
+    std::mutex retiredMutex;
+    std::atomic<bool> hostPlaying { false };
+    std::atomic<juce::int64> playPosition { 0 };
+    juce::int64 samplesSincePlay = 0;
+
+    // Conversion.
+    std::atomic<bool> cancelRequested { false };
+    std::atomic<bool> convertAgainRequested { false };
+    std::atomic<juce::uint32> convertingSince { 0 };
+
+    mutable std::mutex infoMutex;
+    voicer::Voice voice;
+    std::shared_ptr<const Clip> lastRecording;
+    juce::String error;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(VoicerRVCAudioProcessor)
 };

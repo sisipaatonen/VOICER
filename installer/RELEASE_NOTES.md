@@ -1,0 +1,17 @@
+The first public beta of VOICER, an Audio Unit plugin that turns a vocal into another voice.
+
+**Download**
+- Apple Silicon (M1 and later): `VOICER-@VERSION@-Apple-Silicon.pkg`
+- Intel Macs: `VOICER-@VERSION@-Intel.pkg`
+
+You need macOS 12 or later. macOS may say it can't verify the developer. Open *System
+Settings → Privacy & Security* and click **Open Anyway**.
+
+**New since the private betas**
+- The installer contains everything. Nothing is downloaded or set up afterwards.
+- The STIG voice is included.
+- New interface, with pitch and formant knobs, Redo, Clear, and Copy log for bug reports.
+- Removing the plugin during a conversion no longer freezes the DAW.
+
+VOICER is free for non-commercial use. Please report problems under Issues, and paste what
+**Copy log** gives you.

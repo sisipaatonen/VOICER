@@ -1,0 +1,21 @@
+#!/bin/bash
+# Runs as root after the files are copied. Clears what earlier betas left behind.
+support="/Library/Application Support/VOICER"
+rm -rf "$support/tools" "$support/rvc-cli"
+
+# A plugin in the user's own folder hides the one that was just installed. Betas
+# built from source end up there, so move it out of the way without deleting it.
+console_user=$(stat -f "%Su" /dev/console)
+if [[ -n "$console_user" && "$console_user" != "root" ]]; then
+  home=$(dscl . -read "/Users/$console_user" NFSHomeDirectory | sed 's/^NFSHomeDirectory: //')
+  old="$home/Library/Audio/Plug-Ins/Components/Voicer RVC.component"
+  if [[ -d "$old" ]]; then
+    keep="$home/Library/Application Support/VOICER/replaced"
+    sudo -u "$console_user" mkdir -p "$keep"
+    mv "$old" "$keep/Voicer RVC $(date +%Y%m%d-%H%M%S).component"
+  fi
+fi
+
+# Makes the system look for new Audio Units before the DAW starts.
+killall -9 AudioComponentRegistrar 2>/dev/null
+exit 0

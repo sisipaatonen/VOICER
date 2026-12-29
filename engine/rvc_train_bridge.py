@@ -43,6 +43,34 @@ def prepare_workspace(rvc_root: str, workspace: str) -> str:
     return root
 
 
+def prepare_dataset(source: str, destination: str) -> int:
+    """Collect the recordings in one flat folder and return how many there are.
+
+    rvc-cli silently ignores every format except these, so the others that Mac
+    users commonly have are converted first.
+    """
+    readable = {".wav", ".flac", ".mp3", ".ogg"}
+    convertible = {".aif", ".aiff", ".m4a", ".caf"}
+    os.makedirs(destination)
+    count = 0
+    for folder, _dirs, names in os.walk(source):
+        for name in sorted(names):
+            path = os.path.join(folder, name)
+            extension = os.path.splitext(name)[1].lower()
+            if name.startswith(".") or extension not in readable | convertible:
+                continue
+            target = os.path.join(destination, f"{count:05d}")
+            if extension in readable:
+                os.symlink(path, target + extension)
+            else:
+                subprocess.run(
+                    ["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI24", path, target + ".wav"],
+                    check=True,
+                )
+            count += 1
+    return count
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="RVC training bridge for Voicer Model Maker")
     parser.add_argument("--dataset_path", required=True, help="Folder with source audio")
@@ -112,6 +140,13 @@ def read_log_tail(log_file: str, max_chars: int = 2200) -> str:
         return ""
     with open(log_file, "r", encoding="utf-8", errors="ignore") as handle:
         return tail(handle.read(), max_chars)
+
+
+def publish(source: str, destination: str) -> None:
+    folder, name = os.path.split(destination)
+    partial = os.path.join(folder, f".{name}.partial")
+    shutil.copyfile(source, partial)
+    os.replace(partial, destination)
 
 
 def pick_latest(paths: list[str]) -> str | None:
@@ -224,6 +259,12 @@ def main() -> int:
 
         rvc_root = prepare_workspace(rvc_root, os.path.abspath(args.workspace))
         rvc_cli = os.path.join(rvc_root, "rvc_cli.py")
+
+        recordings = prepare_dataset(dataset_path, os.path.join(rvc_root, "dataset"))
+        if recordings == 0:
+            raise FileNotFoundError(f"no recordings found in {dataset_path}")
+        print(f"[voicer] recordings: {recordings}")
+        dataset_path = os.path.join(rvc_root, "dataset")
 
         if log_file:
             log_dir = os.path.dirname(log_file)
@@ -455,9 +496,11 @@ def main() -> int:
 
         pth_dst = os.path.join(models_dir, f"{model_name}.pth")
         index_dst = os.path.join(models_dir, f"{model_name}.index")
-        shutil.copy2(pth_src, pth_dst)
+        # The plugin watches this folder, so each file has to appear complete, and
+        # the .pth last.
         if index_src:
-            shutil.copy2(index_src, index_dst)
+            publish(index_src, index_dst)
+        publish(pth_src, pth_dst)
         # Checkpoints take gigabytes and are useless once the voice is exported.
         shutil.rmtree(rvc_root, ignore_errors=True)
 

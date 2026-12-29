@@ -4,7 +4,7 @@
 /logs/
 
 # Voices are attached to a GitHub release, never committed
-/models/
+/voices/
 
 # Python
 __pycache__/

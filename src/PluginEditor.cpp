@@ -1,482 +1,441 @@
 #include "PluginEditor.h"
-#include <algorithm>
+#include "VoicerPaths.h"
 
-VoicerRVCAudioProcessorEditor::VoicerRVCAudioProcessorEditor(VoicerRVCAudioProcessor& p)
-    : AudioProcessorEditor (&p), pluginProcessor (p)
+namespace ui = voicer::ui;
+namespace colour = voicer::ui::colour;
+
+namespace
 {
-    setLookAndFeel (&laf);
-    setSize (760, 368);
+constexpr int kMargin = 20;
+constexpr int kKey = 83;
+constexpr int kGap = 8;
+constexpr int kColumns = 8;
+constexpr int kTop = 50;
+constexpr int kScreenHeight = 212;
+constexpr int kKeysTop = kTop + kScreenHeight + 14;
+constexpr int kWidth = 2 * kMargin + kColumns * kKey + (kColumns - 1) * kGap;
+constexpr int kHeight = kKeysTop + kKey + kMargin;
+constexpr int kFramesPerSecond = 24;
 
-    if (! pluginProcessor.hasLoadedModel())
-    {
-        const auto models = pluginProcessor.getAvailableModelNames();
-        if (models.size() == 1)
-            pluginProcessor.loadModelByName (models[0]);
-    }
+int spanWidth(int columns)
+{
+    return columns * kKey + (columns - 1) * kGap;
+}
 
-    // Title
-    titleLabel.setText ("VOICER", juce::dontSendNotification);
-    titleLabel.setJustificationType (juce::Justification::centredLeft);
-    titleLabel.setFont (juce::FontOptions (19.0f, juce::Font::bold));
-    titleLabel.setColour (juce::Label::textColourId, juce::Colour (VoicerLookAndFeel::colTextPrimary));
-    addAndMakeVisible (titleLabel);
+juce::String clock(double seconds)
+{
+    const auto total = juce::jmax(0, static_cast<int>(seconds));
+    return juce::String(total / 60) + ":" + juce::String(total % 60).paddedLeft('0', 2);
+}
 
-    // Subtitle
-    subtitleLabel.setText ("Voice Transfer", juce::dontSendNotification);
-    subtitleLabel.setJustificationType (juce::Justification::centredLeft);
-    subtitleLabel.setFont (juce::FontOptions (11.0f));
-    subtitleLabel.setColour (juce::Label::textColourId, juce::Colour (VoicerLookAndFeel::colTextMuted));
-    addAndMakeVisible (subtitleLabel);
+juce::String semitones(double value, int decimals)
+{
+    const auto text = juce::String(std::abs(value), decimals);
+    return (value > 0.0 ? "+" : (value < 0.0 ? "-" : "")) + text + " st";
+}
+} // namespace
 
-    // Status label (coloured per state)
-    statusLabel.setText (pluginProcessor.getStatusText(), juce::dontSendNotification);
-    statusLabel.setJustificationType (juce::Justification::centredLeft);
-    statusLabel.setFont (juce::FontOptions (12.0f));
-    statusLabel.setColour (juce::Label::textColourId, juce::Colour (VoicerLookAndFeel::colStatusGreen));
-    addAndMakeVisible (statusLabel);
+VoicerRVCAudioProcessorEditor::VoicerRVCAudioProcessorEditor(VoicerRVCAudioProcessor& owner)
+    : AudioProcessorEditor(owner), audio(owner)
+{
+    setLookAndFeel(&lookAndFeel);
 
-    // Transfer info label
-    transferLabel.setText ("Captured: 0.00 s  |  Rendered: 0.00 s", juce::dontSendNotification);
-    transferLabel.setJustificationType (juce::Justification::centredLeft);
-    transferLabel.setFont (juce::FontOptions (12.0f));
-    transferLabel.setColour (juce::Label::textColourId, juce::Colour (VoicerLookAndFeel::colTextMuted));
-    addAndMakeVisible (transferLabel);
+    addAndMakeVisible(screen);
+    setUpKnob(pitch, *audio.pitch, 0, "Pitch", "Shifts the converted voice. Try +12 or -12 between low and high singers.");
+    setUpKnob(formant, *audio.formant, 1, "Formant", "Makes the voice sound smaller or larger without changing the notes.");
 
-    // State chip (e.g. "● Live")
-    transferStateChip.setText ("● Live", juce::dontSendNotification);
-    transferStateChip.setJustificationType (juce::Justification::centred);
-    transferStateChip.setFont (juce::FontOptions (11.5f, juce::Font::bold));
-    transferStateChip.setColour (juce::Label::textColourId,       juce::Colour (VoicerLookAndFeel::colAccentTeal));
-    transferStateChip.setColour (juce::Label::backgroundColourId, juce::Colour (VoicerLookAndFeel::colAccentTeal).withAlpha (0.12f));
-    addAndMakeVisible (transferStateChip);
+    for (auto* key : { &previousKey, &nextKey, &recordKey, &againKey, &clearKey, &addKey, &makerKey })
+        addAndMakeVisible(key);
+    addAndMakeVisible(copyLogButton);
 
-    // Model info box
-    modelInfoBox.setMultiLine (true);
-    modelInfoBox.setReadOnly (true);
-    modelInfoBox.setScrollbarsShown (true);
-    modelInfoBox.setText (pluginProcessor.getModelInfoText(), false);
-    modelInfoBox.setFont (juce::FontOptions (11.5f));
-    addAndMakeVisible (modelInfoBox);
+    previousKey.onClick = [this] { stepVoice(-1); };
+    nextKey.onClick = [this] { stepVoice(1); };
+    recordKey.onClick = [this] { audio.toggleRecording(); };
+    againKey.onClick = [this] { audio.convertAgain(); };
+    clearKey.onClick = [this] { confirmClear(); };
+    addKey.onClick = [this] { chooseVoiceFile(); };
+    makerKey.onClick = [this] { openModelMaker(); };
+    copyLogButton.onClick = [this] { copyLog(); };
 
-    // Buttons — load & recent models
-    loadButton.addListener (this);
-    addAndMakeVisible (loadButton);
+    againKey.setTooltip("Converts the last take again with the current voice and knobs.");
+    clearKey.setTooltip("Removes every converted take from this track.");
+    addKey.setTooltip("Adds an RVC voice (.pth) from your Mac.");
+    makerKey.setTooltip("Opens Model Maker, where you train a voice from recordings.");
+    copyLogButton.setTooltip("Copies the details we need to find a problem.");
 
-    recentModelsBox.setTextWhenNothingSelected ("Recent Models");
-    addAndMakeVisible (recentModelsBox);
-
-    // Model Maker — secondary style
-    modelMakerButton.addListener (this);
-    addAndMakeVisible (modelMakerButton);
-
-    // Start Transfer — primary accent button
-    transferButton.addListener (this);
-    transferButton.setColour (juce::TextButton::buttonColourId,  juce::Colour (VoicerLookAndFeel::colAccentPurple));
-    transferButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (VoicerLookAndFeel::colAccentPurple).darker (0.2f));
-    transferButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
-    transferButton.setColour (juce::TextButton::textColourOnId,  juce::Colours::white);
-    addAndMakeVisible (transferButton);
-
-    // Copy Status — subtle
-    copyStatusButton.addListener (this);
-    copyStatusButton.setColour (juce::TextButton::buttonColourId, juce::Colour (VoicerLookAndFeel::colCardInner));
-    copyStatusButton.setColour (juce::TextButton::textColourOffId, juce::Colour (VoicerLookAndFeel::colTextMuted));
-    addAndMakeVisible (copyStatusButton);
-
-    recentModelsBox.onChange = [this]
-    {
-        if (refreshingRecentModels)
-            return;
-
-        const int selected = recentModelsBox.getSelectedItemIndex();
-        if (selected < 0 || selected >= static_cast<int> (recentModelsInBox.size()))
-            return;
-
-        const auto modelName = recentModelsInBox[static_cast<size_t> (selected)];
-        if (! pluginProcessor.loadModelByName (modelName))
-        {
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                                                    "Load Model Failed",
-                                                    pluginProcessor.getStatusText());
-        }
-
-        statusLabel.setText (pluginProcessor.getStatusText(), juce::dontSendNotification);
-        modelInfoBox.setText (pluginProcessor.getModelInfoText(), false);
-    };
-
-    refreshRecentModels (true);
-    startTimerHz (8);
+    refreshVoices();
+    refreshKeys();
+    setSize(kWidth, kHeight);
+    startTimerHz(kFramesPerSecond);
 }
 
 VoicerRVCAudioProcessorEditor::~VoicerRVCAudioProcessorEditor()
 {
     stopTimer();
-    setLookAndFeel (nullptr);
-    loadButton.removeListener (this);
-    modelMakerButton.removeListener (this);
-    transferButton.removeListener (this);
-    copyStatusButton.removeListener (this);
+    setLookAndFeel(nullptr);
 }
 
-void VoicerRVCAudioProcessorEditor::paint (juce::Graphics& g)
+void VoicerRVCAudioProcessorEditor::setUpKnob(Knob& knob, juce::RangedAudioParameter& parameter, int decimals,
+                                              const juce::String& name, const juce::String& help)
 {
-    VoicerLookAndFeel::paintBackground (g, getLocalBounds(), true);
+    knob.slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+    knob.slider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    knob.slider.setTitle(name);
+    knob.slider.setTooltip(help + " Double-click to reset.");
+    addAndMakeVisible(knob.slider);
 
-    // Logo marks
-    VoicerLookAndFeel::paintLogoMarks (g, 22.f, 26.f);
+    knob.name.setText(name, juce::dontSendNotification);
+    knob.name.setFont(ui::sans(13.5f, true));
+    knob.value.setFont(ui::mono(13.5f));
+    for (auto* label : { &knob.name, &knob.value })
+    {
+        label->setJustificationType(juce::Justification::centred);
+        label->setInterceptsMouseClicks(false, false);
+        addAndMakeVisible(label);
+    }
 
-    // Horizontal divider below header
-    VoicerLookAndFeel::paintDivider (g, 66.f, 20.f, (float) getWidth() - 20.f);
+    knob.attachment = std::make_unique<juce::SliderParameterAttachment>(parameter, knob.slider);
+    knob.slider.textFromValueFunction = [decimals] (double value) { return semitones(value, decimals); };
+    knob.slider.onValueChange = [&knob]
+    {
+        knob.value.setText(knob.slider.getTextFromValue(knob.slider.getValue()), juce::dontSendNotification);
+    };
+    knob.slider.onValueChange();
+    knob.slider.setDoubleClickReturnValue(true, 0.0);
+}
 
-    // Divider above model info box
-    VoicerLookAndFeel::paintDivider (g, (float) modelInfoBox.getY() - 8.f, 20.f, (float) getWidth() - 20.f);
+void VoicerRVCAudioProcessorEditor::paint(juce::Graphics& g)
+{
+    ui::drawBody(g, getLocalBounds());
+
+    g.setColour(colour::ink);
+    g.setFont(ui::sans(21.0f, true));
+    g.drawText("VOICER", kMargin, 13, 120, 26, juce::Justification::centredLeft);
+
+    g.setColour(colour::inkSoft);
+    g.setFont(ui::sans(12.5f));
+    g.drawText(VOICER_VERSION, copyLogButton.getX() - 170, 13, 158, 26, juce::Justification::centredRight);
 }
 
 void VoicerRVCAudioProcessorEditor::resized()
 {
-    const int padX = 22;
-    const int padY = 18;
-    auto area = getLocalBounds().reduced (padX, padY);
+    copyLogButton.setBounds(kWidth - kMargin - 76, 13, 76, 26);
+    screen.setBounds(kMargin, kTop, spanWidth(5), kScreenHeight);
 
-    // ---- Header (logo + title/subtitle) ----
-    auto header = area.removeFromTop (44);
-    header.removeFromLeft (26);  // room for logo marks
+    // Pitch is the knob people reach for, so it is the larger one.
+    const auto panelX = kMargin + spanWidth(5) + kGap;
+    const auto place = [] (Knob& knob, juce::Rectangle<int> column, int size)
+    {
+        const auto baseline = kTop + kScreenHeight;
+        knob.value.setBounds(column.getX(), baseline - 22, column.getWidth(), 20);
+        knob.name.setBounds(column.getX(), baseline - 42, column.getWidth(), 20);
+        knob.slider.setBounds(column.getCentreX() - size / 2, baseline - 52 - size, size, size);
+    };
+    place(pitch, { panelX, 0, 156, 0 }, 156);
+    place(formant, { panelX + 156, 0, spanWidth(3) - 156, 0 }, 106);
 
-    auto titleCol = header.removeFromLeft (200);
-    titleLabel.setBounds (titleCol.removeFromTop (24));
-    subtitleLabel.setBounds (titleCol.removeFromTop (16));
-
-    area.removeFromTop (10);  // gap + painted divider
-
-    // ---- Row 1: Load Model + Recent Models ----
-    auto row1 = area.removeFromTop (34);
-    loadButton.setBounds (row1.removeFromLeft (128));
-    row1.removeFromLeft (8);
-    recentModelsBox.setBounds (row1);
-
-    area.removeFromTop (8);
-
-    // ---- Row 2: Model Maker | Start Transfer | Copy ----
-    auto row2 = area.removeFromTop (34);
-    modelMakerButton.setBounds (row2.removeFromLeft (128));
-    row2.removeFromLeft (8);
-    transferButton.setBounds (row2.removeFromLeft (144));
-    row2.removeFromLeft (8);
-    copyStatusButton.setBounds (row2.removeFromLeft (70));
-
-    area.removeFromTop (12);
-
-    // ---- Transfer status row ----
-    auto statusRow = area.removeFromTop (26);
-    transferStateChip.setBounds (statusRow.removeFromLeft (90));
-    statusRow.removeFromLeft (10);
-    transferLabel.setBounds (statusRow.removeFromLeft (320));
-
-    area.removeFromTop (4);
-    statusLabel.setBounds (area.removeFromTop (20));
-
-    area.removeFromTop (14);  // gap + painted divider
-
-    // ---- Model Info ----
-    modelInfoBox.setBounds (area);
+    auto x = kMargin;
+    const auto placeKey = [&x] (juce::Component& key, int columns)
+    {
+        key.setBounds(x, kKeysTop, spanWidth(columns), kKey);
+        x += spanWidth(columns) + kGap;
+    };
+    placeKey(previousKey, 1);
+    placeKey(nextKey, 1);
+    placeKey(recordKey, 2);
+    placeKey(againKey, 1);
+    placeKey(clearKey, 1);
+    placeKey(addKey, 1);
+    placeKey(makerKey, 1);
 }
 
-void VoicerRVCAudioProcessorEditor::buttonClicked (juce::Button* button)
-{
-    if (button == &loadButton)
-    {
-        if (pluginProcessor.getAvailableModelNames().isEmpty())
-        {
-            juce::AlertWindow::showMessageBoxAsync (
-                juce::MessageBoxIconType::InfoIcon,
-                "No Models Found",
-                "Create a model with Voicer Model Maker or add an RVC .onnx/.pth model.\n\n"
-                "Model folder:\n"
-                + pluginProcessor.getModelsRootDirectory().getFullPathName());
-        }
-
-        modelChooser = std::make_unique<juce::FileChooser> ("Load model",
-                                                             pluginProcessor.getModelsRootDirectory(),
-                                                             "*.voicer.json;*.onnx;*.pth");
-
-        auto safeThis = juce::Component::SafePointer<VoicerRVCAudioProcessorEditor> (this);
-        const auto flags = juce::FileBrowserComponent::openMode
-                         | juce::FileBrowserComponent::canSelectFiles;
-
-        modelChooser->launchAsync (flags, [safeThis] (const juce::FileChooser& chooser)
-        {
-            if (safeThis == nullptr)
-                return;
-
-            const auto selected = chooser.getResult();
-            if (! selected.existsAsFile())
-                return;
-
-            if (! safeThis->pluginProcessor.loadModel (selected))
-            {
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                                                        "Load Model Failed",
-                                                        safeThis->pluginProcessor.getStatusText());
-            }
-
-            safeThis->statusLabel.setText (safeThis->pluginProcessor.getStatusText(), juce::dontSendNotification);
-            safeThis->modelInfoBox.setText (safeThis->pluginProcessor.getModelInfoText(), false);
-        });
-    }
-    else if (button == &modelMakerButton)
-    {
-        if (! pluginProcessor.launchModelMaker())
-        {
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                                                    "Launch Model Maker Failed",
-                                                    pluginProcessor.getStatusText());
-        }
-        else
-        {
-            knownModelTimes.clear();
-            for (const auto& name : pluginProcessor.getRecentModelNames (256))
-                knownModelTimes[name] = getModelLastModifiedMs (name);
-
-            waitingForModelMakerAutoload = true;
-            pendingAutoloadModel.clear();
-            pendingAutoloadSize = -1;
-            pendingAutoloadStableTicks = 0;
-            statusLabel.setText ("Model Maker launched. Waiting for trained model...", juce::dontSendNotification);
-        }
-    }
-    else if (button == &transferButton)
-    {
-        pluginProcessor.startTransfer();
-    }
-    else if (button == &copyStatusButton)
-    {
-        const auto copyText = "Status: " + pluginProcessor.getStatusText()
-                            + "\nTransfer: " + pluginProcessor.getTransferStateText()
-                            + "\nModel info: " + pluginProcessor.getModelInfoText();
-        juce::SystemClipboard::copyTextToClipboard (copyText);
-        statusLabel.setText ("Status copied to clipboard.", juce::dontSendNotification);
-        return;
-    }
-
-    statusLabel.setText (pluginProcessor.getStatusText(), juce::dontSendNotification);
-    modelInfoBox.setText (pluginProcessor.getModelInfoText(), false);
-}
+//==============================================================================
+// Actions
 
 void VoicerRVCAudioProcessorEditor::timerCallback()
 {
-    ++recentRefreshTick;
-    if ((recentRefreshTick % 8) == 0)
-        refreshRecentModels (false);
+    if (++ticks % kFramesPerSecond == 0)
+        refreshVoices();
 
-    checkForModelMakerAutoload();
-
-    // Update state chip colour + text
-    const auto stateText = pluginProcessor.getTransferStateText();
-    const bool isLive      = stateText.containsIgnoreCase ("live");
-    const bool isCapturing = stateText.containsIgnoreCase ("captur");
-    const bool isRendering = stateText.containsIgnoreCase ("render");
-    const bool isPlaying   = stateText.containsIgnoreCase ("play");
-    const bool isReady     = stateText.containsIgnoreCase ("ready");
-
-    juce::Colour chipColour = juce::Colour (VoicerLookAndFeel::colAccentTeal);
-    juce::String chipText   = "\u25cf " + stateText;
-
-    if (isCapturing)        chipColour = juce::Colour (VoicerLookAndFeel::colStatusOrange);
-    else if (isRendering)   chipColour = juce::Colour (VoicerLookAndFeel::colAccentPurple);
-    else if (isPlaying)     chipColour = juce::Colour (VoicerLookAndFeel::colAccentPurple);
-    else if (isReady)       chipColour = juce::Colour (VoicerLookAndFeel::colStatusGreen);
-    else if (! isLive)      chipColour = juce::Colour (VoicerLookAndFeel::colTextMuted);
-
-    transferStateChip.setColour (juce::Label::textColourId,       chipColour);
-    transferStateChip.setColour (juce::Label::backgroundColourId, chipColour.withAlpha (0.13f));
-    transferStateChip.setText (chipText, juce::dontSendNotification);
-
-    const auto captured  = pluginProcessor.getCapturedSeconds();
-    const auto rendered  = pluginProcessor.getRenderedSeconds();
-    transferLabel.setText (
-        "Captured: " + juce::String (captured, 2) + " s"
-        + "  \u2502  Rendered: " + juce::String (rendered, 2) + " s",
-        juce::dontSendNotification);
-
-    statusLabel.setText (pluginProcessor.getStatusText(), juce::dontSendNotification);
-    modelInfoBox.setText (pluginProcessor.getModelInfoText(), false);
+    refreshKeys();
+    screen.repaint();
 }
 
-void VoicerRVCAudioProcessorEditor::refreshRecentModels (bool resetSelectionIfMissing)
+void VoicerRVCAudioProcessorEditor::refreshVoices()
 {
-    const auto selectedName = recentModelsBox.getText();
-    const auto names = pluginProcessor.getRecentModelNames (20);
+    voices = voicer::VoiceLibrary::list();
 
-    std::vector<juce::String> newNames;
-    newNames.reserve (static_cast<size_t> (names.size()));
-    for (const auto& name : names)
-        newNames.push_back (name);
-
-    if (newNames == recentModelsInBox && ! resetSelectionIfMissing)
-        return;
-
-    refreshingRecentModels = true;
-    recentModelsBox.clear (juce::dontSendNotification);
-    recentModelsInBox = std::move (newNames);
-
-    int selectedIndex = -1;
-    for (int i = 0; i < static_cast<int> (recentModelsInBox.size()); ++i)
+    std::map<juce::String, juce::int64> current;
+    for (const auto& voice : voices)
     {
-        const auto& name = recentModelsInBox[static_cast<size_t> (i)];
-        recentModelsBox.addItem (name, i + 1);
-        if (name == selectedName)
-            selectedIndex = i;
-    }
+        const auto path = voice.file.getFullPathName();
+        const auto modified = voice.file.getLastModificationTime().toMilliseconds();
+        current[path] = modified;
 
-    if (selectedIndex >= 0)
-    {
-        recentModelsBox.setSelectedItemIndex (selectedIndex, juce::dontSendNotification);
-    }
-    else if (resetSelectionIfMissing)
-    {
-        recentModelsBox.setSelectedId (0, juce::dontSendNotification);
-    }
-
-    refreshingRecentModels = false;
-}
-
-juce::int64 VoicerRVCAudioProcessorEditor::getModelLastModifiedMs (const juce::String& modelName) const
-{
-    const auto modelsDir = pluginProcessor.getModelsRootDirectory();
-    juce::int64 latestMs = 0;
-
-    auto consider = [&latestMs] (const juce::File& file)
-    {
-        if (! file.existsAsFile())
-            return;
-
-        latestMs = juce::jmax (latestMs, file.getLastModificationTime().toMilliseconds());
-    };
-
-    consider (modelsDir.getChildFile (modelName + ".voicer.json"));
-    consider (modelsDir.getChildFile (modelName + ".onnx"));
-    consider (modelsDir.getChildFile (modelName + ".pth"));
-    consider (modelsDir.getChildFile (modelName + ".index"));
-    consider (modelsDir.getChildFile (modelName + ".rvc_profile.json"));
-
-    return latestMs;
-}
-
-bool VoicerRVCAudioProcessorEditor::isModelReadyForAutoload (const juce::String& modelName) const
-{
-    const auto modelsDir = pluginProcessor.getModelsRootDirectory();
-    const auto profile = modelsDir.getChildFile (modelName + ".voicer.json");
-    if (profile.existsAsFile())
-        return profile.getSize() > 0;
-
-    const auto onnx = modelsDir.getChildFile (modelName + ".onnx");
-    if (onnx.existsAsFile())
-        return onnx.getSize() > 0;
-
-    const auto pth = modelsDir.getChildFile (modelName + ".pth");
-    if (pth.existsAsFile())
-    {
-        if (pth.getSize() <= 0)
-            return false;
-
-        const auto index = modelsDir.getChildFile (modelName + ".index");
-        return index.existsAsFile() && index.getSize() > 0;
-    }
-
-    return false;
-}
-
-void VoicerRVCAudioProcessorEditor::checkForModelMakerAutoload()
-{
-    if (! waitingForModelMakerAutoload)
-        return;
-
-    const auto recentNames = pluginProcessor.getRecentModelNames (30);
-    juce::String candidateName;
-    juce::int64 candidateLastModified = 0;
-
-    for (const auto& name : recentNames)
-    {
-        const auto nowMs = getModelLastModifiedMs (name);
-        const auto it = knownModelTimes.find (name);
-        const auto previousMs = (it != knownModelTimes.end()) ? it->second : 0;
-
-        if (nowMs > previousMs && nowMs > 0)
+        // Model Maker moves a finished voice into place in one step.
+        const auto known = knownVoices.find(path);
+        if (waitingForNewVoice && (known == knownVoices.end() || known->second != modified))
         {
-            candidateName = name;
-            candidateLastModified = nowMs;
-            break;
+            waitingForNewVoice = false;
+            audio.selectVoice(voice);
+        }
+    }
+    knownVoices = std::move(current);
+}
+
+void VoicerRVCAudioProcessorEditor::refreshKeys()
+{
+    const auto stage = audio.getStage();
+    const auto canEdit = stage == Stage::idle || stage == Stage::ready;
+
+    switch (stage)
+    {
+        case Stage::idle:
+        case Stage::ready:      recordKey.setFace("record", "Record"); break;
+        case Stage::armed:      recordKey.setFace("x", "Cancel"); break;
+        case Stage::recording:  recordKey.setFace("stop", "Stop"); break;
+        case Stage::converting: recordKey.setFace("x", "Cancel"); break;
+    }
+
+    previousKey.setEnabled(canEdit && voices.size() > 1);
+    nextKey.setEnabled(canEdit && voices.size() > 1);
+    againKey.setEnabled(audio.canConvertAgain());
+    clearKey.setEnabled(canEdit && audio.getNumTakes() > 0);
+    addKey.setEnabled(canEdit);
+}
+
+void VoicerRVCAudioProcessorEditor::stepVoice(int direction)
+{
+    if (voices.empty())
+        return;
+
+    const auto name = audio.getVoiceName();
+    const auto count = static_cast<int>(voices.size());
+    auto index = direction > 0 ? -1 : 0;
+    for (int i = 0; i < count; ++i)
+        if (voices[static_cast<size_t>(i)].name == name)
+            index = i;
+
+    audio.selectVoice(voices[static_cast<size_t>((index + direction + count) % count)]);
+}
+
+void VoicerRVCAudioProcessorEditor::showVoiceMenu()
+{
+    const auto stage = audio.getStage();
+    if (voices.empty() || (stage != Stage::idle && stage != Stage::ready))
+        return;
+
+    juce::PopupMenu menu;
+    for (const auto& voice : voices)
+        menu.addItem(voice.name, true, voice.name == audio.getVoiceName(),
+                     [safe = juce::Component::SafePointer(this), voice]
+                     {
+                         if (safe != nullptr)
+                             safe->audio.selectVoice(voice);
+                     });
+
+    menu.addSeparator();
+    menu.addItem("Show voices in Finder", []
+    {
+        const auto folder = voicer::paths::userVoicesDir();
+        folder.createDirectory();
+        folder.startAsProcess();
+    });
+
+    menu.setLookAndFeel(&lookAndFeel);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(screen)
+                           .withTargetScreenArea(screen.getScreenBounds().withHeight(48)));
+}
+
+void VoicerRVCAudioProcessorEditor::chooseVoiceFile()
+{
+    const auto downloads = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads");
+    chooser = std::make_unique<juce::FileChooser>("Add an RVC voice", downloads, "*.pth;*.voicer.json");
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                         [safe = juce::Component::SafePointer(this)] (const juce::FileChooser& result)
+                         {
+                             if (safe == nullptr || result.getResult() == juce::File())
+                                 return;
+
+                             safe->audio.importVoice(result.getResult());
+                             safe->refreshVoices();
+                         });
+}
+
+void VoicerRVCAudioProcessorEditor::openModelMaker()
+{
+    const juce::String appName("Voicer Model Maker.app");
+    const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
+
+    for (const auto& app : { juce::File("/Applications").getChildFile(appName),
+                             home.getChildFile("Applications").getChildFile(appName) })
+    {
+        if (app.exists() && app.startAsProcess())
+        {
+            waitingForNewVoice = true;
+            notice = "Model Maker is open. Your new voice appears here when it is done.";
+            noticeUntil = juce::Time::getMillisecondCounter() + 8000;
+            return;
         }
     }
 
-    if (candidateName.isEmpty())
-        return;
+    notice = "Model Maker is not in Applications. Run the VOICER installer again.";
+    noticeUntil = juce::Time::getMillisecondCounter() + 8000;
+}
 
-    if (candidateName != pendingAutoloadModel)
+void VoicerRVCAudioProcessorEditor::confirmClear()
+{
+    const auto count = audio.getNumTakes();
+    const auto options = juce::MessageBoxOptions()
+                             .withIconType(juce::MessageBoxIconType::NoIcon)
+                             .withTitle(count == 1 ? "Clear this take?" : "Clear " + juce::String(count) + " takes?")
+                             .withMessage("The track plays its original audio again. This can't be undone.")
+                             .withButton("Clear")
+                             .withButton("Keep")
+                             .withAssociatedComponent(this);
+
+    juce::AlertWindow::showAsync(options, [safe = juce::Component::SafePointer(this)] (int result)
     {
-        pendingAutoloadModel = candidateName;
-        pendingAutoloadSize = -1;
-        pendingAutoloadStableTicks = 0;
+        if (safe != nullptr && result == 1)
+            safe->audio.clearTakes();
+    });
+}
+
+void VoicerRVCAudioProcessorEditor::copyLog()
+{
+    juce::SystemClipboard::copyTextToClipboard(audio.getDiagnostics());
+    notice = "Log copied. Paste it into your bug report.";
+    noticeUntil = juce::Time::getMillisecondCounter() + 4000;
+}
+
+std::pair<juce::String, juce::String> VoicerRVCAudioProcessorEditor::getMessage() const
+{
+    const auto stage = audio.getStage();
+    const auto canEdit = stage == Stage::idle || stage == Stage::ready;
+
+    if (canEdit && juce::Time::getMillisecondCounter() < noticeUntil)
+        return { "Note", notice };
+
+    if (const auto error = audio.getError(); canEdit && error.isNotEmpty())
+        return { "Check this", error };
+
+    if (canEdit && audio.getVoiceName().isEmpty())
+        return { "No voice yet", "Add an RVC voice, or make one from your own recordings." };
+
+    switch (stage)
+    {
+        case Stage::idle:
+            return { "Ready", "Press Record, then play your track." };
+        case Stage::armed:
+            return { "Armed", audio.isPlaying() ? "Recording starts now." : "Press play in your DAW to start recording." };
+        case Stage::recording:
+            return { "Recording " + clock(audio.getTakeSeconds()), "Stop playback when the part is done." };
+        case Stage::converting:
+            return { "Converting " + clock(audio.getConvertingSeconds()),
+                     "Your take is " + clock(audio.getTakeSeconds()) + " long. You can keep working." };
+        case Stage::ready:
+            if (audio.getPlayPosition() >= 0.0f)
+                return { "Playing", "This is the converted voice." };
+            return { "Converted " + clock(audio.getTakeSeconds()), "Play the same part again to hear it." };
+    }
+    return {};
+}
+
+//==============================================================================
+// Display
+
+VoicerRVCAudioProcessorEditor::Screen::Screen(VoicerRVCAudioProcessorEditor& owner)
+    : Button("Voice"), editor(owner)
+{
+    setTitle("Choose a voice");
+    onClick = [this] { editor.showVoiceMenu(); };
+}
+
+void VoicerRVCAudioProcessorEditor::Screen::paintButton(juce::Graphics& g, bool isOver, bool)
+{
+    ui::drawScreen(g, getLocalBounds().toFloat());
+    auto area = getLocalBounds().toFloat().reduced(18.0f, 14.0f);
+
+    // Voice name
+    auto header = area.removeFromTop(30.0f);
+    const auto name = editor.audio.getVoiceName();
+    const auto count = static_cast<int>(editor.voices.size());
+
+    if (count > 1)
+    {
+        auto index = 0;
+        for (int i = 0; i < count; ++i)
+            if (editor.voices[static_cast<size_t>(i)].name == name)
+                index = i + 1;
+
+        if (index > 0)
+        {
+            g.setColour(colour::glowSoft);
+            g.setFont(ui::mono(13.0f));
+            g.drawText(juce::String(index) + "/" + juce::String(count), header.removeFromRight(52.0f),
+                       juce::Justification::centredRight);
+        }
     }
 
-    if (! isModelReadyForAutoload (pendingAutoloadModel))
+    const auto nameFont = ui::mono(24.0f, true);
+    const auto shownName = name.isEmpty() ? juce::String("No voice") : name;
+    const auto nameWidth = juce::jmin(header.getWidth() - 24.0f,
+                                      juce::GlyphArrangement::getStringWidth(nameFont, shownName) + 4.0f);
+    g.setColour(name.isEmpty() ? colour::glowSoft : colour::glow);
+    g.setFont(nameFont);
+    g.drawText(shownName, header.removeFromLeft(nameWidth), juce::Justification::centredLeft, true);
+    if (count > 0)
+        ui::drawIcon(g, "caret-down", header.removeFromLeft(20.0f).withSizeKeepingCentre(14.0f, 14.0f).translated(2.0f, 1.0f),
+                     isOver ? colour::glow : colour::glowSoft);
+
+    // What is going on, and what to do next
+    const auto [headline, detail] = editor.getMessage();
+    auto message = area.removeFromBottom(56.0f);
+    g.setColour(editor.audio.getStage() == Stage::recording || headline == "Check this" ? colour::accent : colour::glow);
+    g.setFont(ui::mono(16.0f, true));
+    g.drawText(headline, message.removeFromTop(20.0f), juce::Justification::centredLeft, true);
+    g.setColour(colour::glowSoft.brighter(0.2f));
+    g.setFont(ui::sans(13.5f));
+    g.drawFittedText(detail, message.withTrimmedTop(2.0f).toNearestInt(), juce::Justification::topLeft, 2, 1.0f);
+
+    drawOverview(g, area.reduced(0.0f, 10.0f));
+}
+
+void VoicerRVCAudioProcessorEditor::Screen::drawOverview(juce::Graphics& g, juce::Rectangle<float> area) const
+{
+    const auto levels = editor.audio.getOverview();
+    const auto stage = editor.audio.getStage();
+    const auto count = static_cast<float>(levels.size());
+    const auto step = area.getWidth() / count;
+    const auto position = editor.audio.getPlayPosition();
+
+    // While converting, a band of light moves across the take.
+    const auto sweep = static_cast<float>(std::fmod(editor.audio.getConvertingSeconds() * 0.45, 1.0));
+
+    for (size_t i = 0; i < levels.size(); ++i)
     {
-        pendingAutoloadSize = -1;
-        pendingAutoloadStableTicks = 0;
-        return;
+        const auto where = (static_cast<float>(i) + 0.5f) / count;
+        const auto height = juce::jmax(2.0f, std::sqrt(juce::jlimit(0.0f, 1.0f, levels[i])) * area.getHeight());
+
+        auto shade = levels[i] > 0.0f ? colour::glow : colour::screenLow.brighter(0.25f);
+        if (stage == Stage::recording)
+        {
+            if (levels[i] > 0.0f)
+                shade = colour::accent;
+        }
+        else if (stage == Stage::converting)
+        {
+            const auto distance = std::abs(where - sweep);
+            shade = colour::screenLow.brighter(0.4f)
+                        .interpolatedWith(colour::accent, juce::jmax(0.0f, 1.0f - distance * 7.0f));
+        }
+        else if (position >= 0.0f && where <= position)
+        {
+            shade = colour::accent;
+        }
+
+        g.setColour(shade);
+        g.fillRect(juce::Rectangle<float>(juce::jmax(1.5f, step * 0.56f), height)
+                       .withCentre({ area.getX() + (static_cast<float>(i) + 0.5f) * step, area.getCentreY() }));
     }
-
-    const auto modelsDir = pluginProcessor.getModelsRootDirectory();
-    auto primaryFile = modelsDir.getChildFile (pendingAutoloadModel + ".voicer.json");
-    if (! primaryFile.existsAsFile())
-        primaryFile = modelsDir.getChildFile (pendingAutoloadModel + ".onnx");
-    if (! primaryFile.existsAsFile())
-        primaryFile = modelsDir.getChildFile (pendingAutoloadModel + ".pth");
-
-    if (! primaryFile.existsAsFile())
-        return;
-
-    const auto currentSize = primaryFile.getSize();
-    if (currentSize <= 0)
-        return;
-
-    if (currentSize == pendingAutoloadSize)
-        ++pendingAutoloadStableTicks;
-    else
-    {
-        pendingAutoloadSize = currentSize;
-        pendingAutoloadStableTicks = 0;
-        return;
-    }
-
-    constexpr int kStableTicksBeforeAutoload = 8;
-    if (pendingAutoloadStableTicks < kStableTicksBeforeAutoload)
-        return;
-
-    if (! pluginProcessor.loadModelByName (pendingAutoloadModel))
-    {
-        pendingAutoloadStableTicks = 0;
-        pendingAutoloadSize = -1;
-        return;
-    }
-
-    knownModelTimes[pendingAutoloadModel] = candidateLastModified;
-    waitingForModelMakerAutoload = false;
-    refreshRecentModels (false);
-
-    auto it = std::find (recentModelsInBox.begin(), recentModelsInBox.end(), pendingAutoloadModel);
-    if (it != recentModelsInBox.end())
-    {
-        const auto idx = static_cast<int> (std::distance (recentModelsInBox.begin(), it));
-        refreshingRecentModels = true;
-        recentModelsBox.setSelectedItemIndex (idx, juce::dontSendNotification);
-        refreshingRecentModels = false;
-    }
-
-    pendingAutoloadModel.clear();
-    pendingAutoloadSize = -1;
-    pendingAutoloadStableTicks = 0;
-
-    statusLabel.setText (pluginProcessor.getStatusText(), juce::dontSendNotification);
-    modelInfoBox.setText (pluginProcessor.getModelInfoText(), false);
 }

@@ -1,0 +1,5 @@
+#!/bin/bash
+# Runs as root before the files are copied. An engine from another version must
+# not mix with the new one.
+rm -rf "/Library/Application Support/VOICER/engine"
+exit 0

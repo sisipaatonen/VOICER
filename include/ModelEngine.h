@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <atomic>
 
 namespace voicer
 {
@@ -14,6 +15,7 @@ public:
         int speakerId = 0;
         int profile = 0;
         double sampleRate = 44100.0;
+        int pitchSemitones = 0;
         float formantShiftSemitones = 0.0f;
     };
 
@@ -23,6 +25,12 @@ public:
     virtual void setAuxModels(const juce::File& featureEncoderModel)
     {
         juce::ignoreUnused(featureEncoderModel);
+    }
+
+    // A long processFrame() returns false soon after the flag becomes true.
+    virtual void setCancelFlag(const std::atomic<bool>* flag)
+    {
+        juce::ignoreUnused(flag);
     }
 
     // in/out are mono, frame-sized spans.
