@@ -1,51 +1,63 @@
 # VOICER
 
-VOICER is an Audio Unit plugin for macOS that turns a vocal on your track into another
-voice. It records a take, converts it in the background, and plays the result back at the
-same place on the timeline. Everything runs on your Mac, without an internet connection.
+VOICER on Audio Unit -liitännäinen macOS:lle. Se muuttaa raidallasi olevan laulun tai puheen
+toiseksi ääneksi. VOICER äänittää oton, muuntaa sen taustalla ja soittaa tuloksen samassa
+kohdassa aikajanaa. Kaikki tapahtuu omalla Macillasi ilman nettiyhteyttä.
 
-![The VOICER plugin](docs/voicer.png)
+![VOICER-liitännäinen](docs/voicer.png)
 
-## Install
+## Asennus
 
-You need a Mac with macOS 12 or later, 2 GB of free disk space, and a DAW that hosts Audio
-Units, such as Logic Pro or GarageBand.
+Tarvitset Macin, jossa on macOS 12 tai uudempi, 2 Gt vapaata levytilaa ja
+Audio Unit -liitännäisiä tukevan musiikkiohjelman, kuten Logic Pron tai GarageBandin.
 
-1. Download the installer from [Releases](https://github.com/sisipaatonen/VOICER/releases):
-   **Apple-Silicon** for M1 and later, **Intel** for older Macs. The Apple menu, *About This
-   Mac*, shows which one you have.
-2. Open it. While VOICER is in beta, macOS may say it can't verify the developer. Open
-   *System Settings → Privacy & Security*, scroll down, and click **Open Anyway**.
-3. Restart your DAW and put **Voicer RVC** on a vocal track.
+1. Lataa asennusohjelma [julkaisusivulta](https://github.com/sisipaatonen/VOICER/releases).
+   Valitse **Apple-Silicon**, jos Macissasi on M1-siru tai uudempi, ja **Intel**, jos Mac on
+   vanhempi. Näet sirun Omenavalikon kohdasta *Tietoja tästä Macista*.
+2. Avaa asennusohjelma. macOS voi ilmoittaa, ettei se pysty vahvistamaan kehittäjää. Avaa
+   silloin *Järjestelmäasetukset → Tietosuoja ja suojaus*, vieritä alas ja salli asennus.
+   Englanninkielisessä macOS:ssä painikkeen nimi on **Open Anyway**.
+3. Käynnistä musiikkiohjelma uudelleen ja lisää **Voicer RVC** lauluraidalle.
 
-## Use
+## Käyttö
 
-1. Pick a voice with **Previous** and **Next**, or click its name.
-2. Press **Record**, play the part in your DAW, and stop.
-3. Wait for the conversion. The first one after installing takes longer.
-4. Play the part again to hear the new voice.
+1. Valitse ääni painikkeilla **Previous** ja **Next** tai napsauta äänen nimeä.
+2. Paina **Record**, soita kohta musiikkiohjelmassa ja pysäytä toisto.
+3. Odota muunnosta. Ensimmäinen muunnos asennuksen jälkeen kestää pisimpään.
+4. Soita sama kohta uudelleen, niin kuulet uuden äänen.
 
-**Redo** converts the last take again after you change the voice.
+**Redo** muuntaa viimeisen oton uudelleen, kun olet vaihtanut ääntä. **Clear** poistaa
+muunnetut otot, ja raita soi taas alkuperäisenä.
 
-### Add a voice
+### Lisää ääni
 
-**Add voice** imports any RVC voice, a `.pth` file. **Make voice** opens Model Maker, which
-trains a new voice from a folder of recordings. Ten minutes or more of clean recordings of
-one person works best.
+**Add voice** tuo minkä tahansa RVC-äänen eli `.pth`-tiedoston. **Make voice** avaa Model
+Makerin, joka opettaa uuden äänen kansiollisesta äänitteitä. Paras tulos syntyy, kun
+kansiossa on vähintään kymmenen minuuttia yhden ihmisen puhtaita äänitteitä.
 
-A voice model copies a specific person. Only train on recordings you have the right to use,
-and ask people before you make or share a model of their voice.
+Äänimalli jäljittelee tiettyä ihmistä. Käytä vain äänitteitä, joihin sinulla on oikeus, ja
+kysy lupa ennen kuin teet tai jaat mallin toisen ihmisen äänestä.
 
-## Report a problem
+## Mihin VOICERia saa käyttää
 
-Press **Copy log** in the plugin or in Model Maker, and paste the text into a
-[new issue](https://github.com/sisipaatonen/VOICER/issues/new). The log contains your Mac
-model, DAW, settings and the last conversion. It contains no audio.
+**STIG-ääntä** saa käyttää esimerkiksi demoihin ja meemeihin. Sitä ei saa käyttää
+musiikissa, jonka julkaiset ja myyt.
 
-## Build it yourself
+**VOICER-ohjelmaa** saa käyttää myös kaupalliseen työhön, kun valitset jonkin muun äänen,
+johon sinulla on oikeudet. Äänimoottori on [Applio](https://github.com/IAHispano/Applio),
+jolla on MIT-lisenssi. Tiedosto [THIRD_PARTY.md](THIRD_PARTY.md) luettelee kaikki VOICERin
+sisältämät ohjelmistot ja niiden lisenssit.
 
-You only need this to change VOICER. Install the Xcode Command Line Tools, CMake, and
-[uv](https://docs.astral.sh/uv/).
+## Ilmoita ongelmasta
+
+Paina liitännäisessä tai Model Makerissa **Copy log** ja liitä teksti
+[uuteen ilmoitukseen](https://github.com/sisipaatonen/VOICER/issues/new). Loki kertoo Macisi
+mallin, musiikkiohjelman, asetukset ja viimeisen muunnoksen tiedot. Siinä ei ole ääntä.
+
+## Kehittäjille
+
+Tarvitset näitä ohjeita vain, jos haluat muuttaa VOICERia. Asenna Xcode Command Line Tools,
+CMake ja [uv](https://docs.astral.sh/uv/).
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j8
@@ -59,34 +71,26 @@ engine/build_engine.sh
 installer/build_pkg.sh --engine build/engine --build build --voices voices --out dist
 ```
 
-| Folder | Contents |
+| Kansio | Sisältö |
 | --- | --- |
-| `src`, `include` | The plugin |
+| `src`, `include` | Liitännäinen |
 | `tools` | Model Maker |
-| `engine` | Builds the bundled Python engine, and the scripts the plugin runs in it |
-| `installer` | Builds the installer |
-| `tests` | A small test DAW that records, converts and plays through the plugin |
+| `engine` | Mukana tulevan Python-moottorin rakennus ja skriptit, joita liitännäinen ajaa |
+| `installer` | Asennusohjelman rakennus |
+| `tests` | Pieni testiohjelma, joka äänittää, muuntaa ja soittaa liitännäisen läpi |
 
-GitHub Actions builds both installers for every push. It then installs them on clean Macs,
-validates the plugin, and converts real speech with it.
+GitHub Actions rakentaa molemmat asennusohjelmat jokaisen muutoksen jälkeen. Sitten se
+asentaa ne puhtaille Maceille, tarkistaa liitännäisen ja muuntaa sillä oikeaa puhetta.
 
-### Release a version
+### Uuden version julkaisu
 
-1. Attach the voices to include (`.pth` files) to the release with the tag `voices`.
-2. Change `VERSION` and push to `main`. When every test passes, Actions prepares a draft
-   release with both installers. Only people with write access see it.
-3. Try the installer, read the draft, and publish it. GitHub adds the tag.
+1. Liitä mukaan tulevat äänet (`.pth`-tiedostot) julkaisuun, jonka tunniste on `voices`.
+2. Muuta tiedostoa `VERSION` ja vie muutos `main`-haaraan. Kun kaikki testit menevät läpi,
+   Actions tekee julkaisuluonnoksen, jossa on molemmat asennusohjelmat. Luonnoksen näkevät
+   vain ne, joilla on kirjoitusoikeus.
+3. Kokeile asennusohjelmaa, lue luonnos ja julkaise se. GitHub lisää versiotunnisteen.
 
-To sign the installer, add these repository secrets: `APPLE_CERTIFICATES_P12` (base64, with
-the Developer ID Application and Installer certificates), `APPLE_CERTIFICATES_PASSWORD`,
-`DEVELOPER_ID_APPLICATION`, `DEVELOPER_ID_INSTALLER`, `NOTARY_KEY_P8`, `NOTARY_KEY_ID` and
-`NOTARY_ISSUER`.
-
-## Licenses
-
-You can use VOICER for commercial work. The voice engine is
-[Applio](https://github.com/IAHispano/Applio), which has the MIT license.
-[THIRD_PARTY.md](THIRD_PARTY.md) lists everything VOICER contains.
-
-The owner of the STIG voice allows you to use it in music, including music you release and
-sell.
+Asennusohjelman voi allekirjoittaa, kun lisäät arkistoon nämä salaisuudet:
+`APPLE_CERTIFICATES_P12` (base64-muodossa, sisältää Developer ID Application- ja
+Installer-varmenteet), `APPLE_CERTIFICATES_PASSWORD`, `DEVELOPER_ID_APPLICATION`,
+`DEVELOPER_ID_INSTALLER`, `NOTARY_KEY_P8`, `NOTARY_KEY_ID` ja `NOTARY_ISSUER`.

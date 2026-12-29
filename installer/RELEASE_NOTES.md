@@ -14,8 +14,8 @@ Settings → Privacy & Security* and click **Open Anyway**.
 - New interface, with a large waveform display, Redo, Clear, and Copy log for bug reports.
 - Removing the plugin during a conversion no longer freezes the DAW.
 
-VOICER is free, and you can use it for commercial work. That includes the STIG voice: you can
-use it in music you release and sell. For everything else, make sure you have the right to use
-the recordings you convert and the voices you add.
+VOICER is free. You can use the STIG voice for things like demos and memes, but not in music
+that you release and sell. With other voices you can use VOICER for commercial work too, as long
+as you have the right to use those voices and recordings.
 
 Please report problems under Issues, and paste what **Copy log** gives you.
