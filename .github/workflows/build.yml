@@ -72,12 +72,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Look for a tested build of the same source
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: plugin.tar
+          key: plugin-${{ hashFiles('CMakeLists.txt', 'VERSION', 'include/**', 'src/**', 'tools/**', 'resources/**', 'tests/**', 'engine/run_engine.sh') }}
+
       - name: Build for both processors
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j"$(sysctl -n hw.ncpu)"
 
       - name: Check that it runs on other Macs
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           cd build
           for file in "VoicerRVC_artefacts/Release/AU/Voicer RVC.component/Contents/MacOS/Voicer RVC" \
@@ -91,6 +100,7 @@ jobs:
           done
 
       - name: Test a session with a stand-in engine
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           export VOICER_ENGINE_DIR="$RUNNER_TEMP/fake engine" VOICER_USER_DIR="$RUNNER_TEMP/voicer-test"
           export VOICER_FACTORY_VOICES_DIR="$RUNNER_TEMP/none" VOICER_CACHE="$RUNNER_TEMP/cache"
@@ -100,11 +110,13 @@ jobs:
           build/voicer-test-host snapshots snapshots
 
       - name: Pack
+        if: steps.cache.outputs.cache-hit != 'true'
         run: tar -cf plugin.tar build/voicer-test-host build/VoicerRVC_artefacts/Release/AU build/VoicerModelMaker_artefacts/Release
 
       - uses: actions/upload-artifact@v4
         with: { name: plugin, path: plugin.tar, retention-days: 3 }
       - uses: actions/upload-artifact@v4
+        if: steps.cache.outputs.cache-hit != 'true'
         with: { name: snapshots, path: snapshots, retention-days: 14 }
 
   installer:

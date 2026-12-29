@@ -72,10 +72,16 @@ echo "==> Build packages"
 # By default Installer searches the disk for an existing copy of an app and
 # updates that one instead, for example in someone's build folder.
 pkgbuild --analyze --root "${APPS}" "${WORK}/components.plist" >/dev/null
-count="$(/usr/libexec/PlistBuddy -c "Print" "${WORK}/components.plist" | grep -c "BundleIsRelocatable")"
-for ((i = 0; i < count; i++)); do
-  /usr/libexec/PlistBuddy -c "Set :${i}:BundleIsRelocatable false" "${WORK}/components.plist"
+# Only apps have this setting; Audio Units do not.
+i=0 changed=0
+while /usr/libexec/PlistBuddy -c "Print :${i}" "${WORK}/components.plist" >/dev/null 2>&1; do
+  if /usr/libexec/PlistBuddy -c "Print :${i}:BundleIsRelocatable" "${WORK}/components.plist" >/dev/null 2>&1; then
+    /usr/libexec/PlistBuddy -c "Set :${i}:BundleIsRelocatable false" "${WORK}/components.plist"
+    changed=$((changed + 1))
+  fi
+  i=$((i + 1))
 done
+[[ "${i}" -eq 2 && "${changed}" -ge 1 ]] || { echo "Unexpected component list:" >&2; cat "${WORK}/components.plist" >&2; exit 1; }
 
 pkgbuild --quiet --root "${APPS}" --component-plist "${WORK}/components.plist" \
   --identifier com.voicer.apps --version "${VERSION}" --install-location / "${PKGS}/apps.pkg"
