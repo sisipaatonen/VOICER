@@ -61,6 +61,21 @@ def install_faiss_stub() -> None:
     sys.modules["faiss"] = stub
 
 
+def install_pedalboard_stub() -> None:
+    """rvc.infer.infer imports pedalboard for effects that VOICER never uses.
+
+    The engine leaves it out, because it is large and has its own license terms.
+    """
+    stub = types.ModuleType("pedalboard")
+    stub.__spec__ = importlib.machinery.ModuleSpec("pedalboard", loader=None)
+    for name in (
+        "Pedalboard", "Chorus", "Distortion", "Reverb", "PitchShift", "Limiter",
+        "Gain", "Bitcrush", "Clipping", "Compressor", "Delay",
+    ):
+        setattr(stub, name, None)
+    sys.modules["pedalboard"] = stub
+
+
 def match_input_timing(input_wav: str, converted_wav: str, output_wav: str) -> None:
     """Write the result at the session's sample rate and the take's exact length."""
     import numpy as np
@@ -100,8 +115,9 @@ def convert(args: argparse.Namespace) -> None:
     )
     if not use_index:
         install_faiss_stub()
+    install_pedalboard_stub()
 
-    # rvc-cli resolves its own files relative to the working directory.
+    # Applio resolves its own files relative to the working directory.
     os.chdir(rvc_root)
     sys.path.insert(0, rvc_root)
 
@@ -144,7 +160,7 @@ def convert(args: argparse.Namespace) -> None:
             clean_audio=False,
             export_format="WAV",
             embedder_model="contentvec",
-            # 0 keeps the voice's own rate. rvc-cli would only relabel the file.
+            # 0 keeps the voice's own rate. Applio would only relabel the file.
             resample_sr=0,
             sid=args.sid,
             formant_shifting=formant,

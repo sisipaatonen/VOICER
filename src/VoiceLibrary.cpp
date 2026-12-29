@@ -157,7 +157,7 @@ juce::File VoiceLibrary::findCompanionFile(const Voice& voice)
         if (sameName.existsAsFile())
             return sameName;
 
-        // rvc-cli and Applio name them e.g. "added_IVF256_Flat_nprobe_1_NAME_v2.index".
+        // Applio names them e.g. "added_IVF256_Flat_nprobe_1_NAME_v2.index".
         for (const auto& file : folder.findChildFiles(juce::File::findFiles, false, "*.index"))
             if (file.getFileName().containsIgnoreCase(voice.name))
                 return file;

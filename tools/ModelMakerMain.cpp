@@ -45,7 +45,7 @@ juce::String duration(double seconds)
 }
 
 //==============================================================================
-// Reads rvc-cli's log and works out how far the training is.
+// Reads Applio's log and works out how far the training is.
 class TrainingProgress
 {
 public:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the self-contained VOICER engine: Python, PyTorch, rvc-cli and the base
+# Build the self-contained VOICER engine: Python, PyTorch, Applio and the base
 # models in one relocatable folder. The installer ships this folder as is, so
 # users never download or compile anything.
 #
@@ -13,7 +13,8 @@ ROOT="$(cd "${HERE}/.." && pwd)"
 OUT="${1:-${ROOT}/build/engine}"
 
 PYTHON_VERSION="3.11.15"
-RVC_CLI_COMMIT="e57f1e7ace007c0164f7e33417301dfde2bb417d"
+# Applio 3.2.9. Its license (MIT) allows commercial use, unlike rvc-cli's.
+APPLIO_COMMIT="2614ccdf56ed6672755576f767988f7a20a956a5"
 MODELS_URL="https://huggingface.co/IAHispano/Applio/resolve/main/Resources"
 
 [[ "$(uname -s)" == "Darwin" ]] || { echo "The engine has to be built on macOS." >&2; exit 1; }
@@ -47,13 +48,13 @@ if [[ "${ARCH}" == arm64 ]]; then
   cp -f "${SITE}/sklearn/.dylibs/libomp.dylib" "${SITE}/torch/lib/libomp.dylib"
 fi
 
-echo "==> rvc-cli"
-git init -q "${WORK}/rvc-cli"
-git -C "${WORK}/rvc-cli" fetch -q --depth 1 https://github.com/blaisewf/rvc-cli.git "${RVC_CLI_COMMIT}"
-git -C "${WORK}/rvc-cli" checkout -q FETCH_HEAD
+echo "==> Applio"
+git init -q "${WORK}/applio"
+git -C "${WORK}/applio" fetch -q --depth 1 https://github.com/IAHispano/Applio.git "${APPLIO_COMMIT}"
+git -C "${WORK}/applio" checkout -q FETCH_HEAD
 mkdir -p "${OUT}/rvc/assets"
-cp -R "${WORK}/rvc-cli/rvc" "${WORK}/rvc-cli/rvc_cli.py" "${WORK}/rvc-cli/logs" \
-      "${WORK}/rvc-cli/LICENSE" "${OUT}/rvc/"
+cp -R "${WORK}/applio/rvc" "${WORK}/applio/core.py" "${WORK}/applio/logs" \
+      "${WORK}/applio/LICENSE" "${OUT}/rvc/"
 echo '{"model_author": "VOICER"}' > "${OUT}/rvc/assets/config.json"
 
 echo "==> Base models"

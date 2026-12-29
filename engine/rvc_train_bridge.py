@@ -23,15 +23,15 @@ def default_rvc_root() -> str:
 
 
 def prepare_workspace(rvc_root: str, workspace: str) -> str:
-    """Copy rvc-cli to a writable folder and return its path.
+    """Copy Applio to a writable folder and return its path.
 
-    rvc-cli writes its logs and checkpoints next to its own code, but the
+    Applio writes its logs and checkpoints next to its own code, but the
     installed engine is read-only. The large base models are linked, not copied.
     """
-    root = os.path.join(workspace, "rvc-cli")
-    if os.path.isdir(root):
-        # Left over from an earlier VOICER version or training run.
-        shutil.rmtree(root)
+    root = os.path.join(workspace, "applio")
+    for leftover in (root, os.path.join(workspace, "rvc-cli")):
+        if os.path.isdir(leftover):
+            shutil.rmtree(leftover)
     shutil.copytree(
         rvc_root,
         root,
@@ -46,7 +46,7 @@ def prepare_workspace(rvc_root: str, workspace: str) -> str:
 def prepare_dataset(source: str, destination: str) -> int:
     """Collect the recordings in one flat folder and return how many there are.
 
-    rvc-cli silently ignores every format except these, so the others that Mac
+    Applio silently ignores every format except these, so the others that Mac
     users commonly have are converted first.
     """
     readable = {".wav", ".flac", ".mp3", ".ogg"}
@@ -76,7 +76,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dataset_path", required=True, help="Folder with source audio")
     parser.add_argument("--model_name", required=True, help="Model name")
     parser.add_argument("--models_dir", required=True, help="Destination models directory")
-    parser.add_argument("--rvc_root", default=default_rvc_root(), help="Installed rvc-cli folder")
+    parser.add_argument("--rvc_root", default=default_rvc_root(), help="Installed Applio folder")
     parser.add_argument("--workspace", required=True, help="Writable folder for training files")
     parser.add_argument("--python_exe", default=sys.executable or "python3", help="Python executable")
     parser.add_argument("--sample_rate", type=int, choices=[32000, 40000, 48000], default=40000)
@@ -247,9 +247,9 @@ def main() -> int:
         if not os.path.isdir(rvc_root):
             raise FileNotFoundError(f"rvc_root not found: {rvc_root}")
 
-        rvc_cli = os.path.join(rvc_root, "rvc_cli.py")
-        if not os.path.isfile(rvc_cli):
-            raise FileNotFoundError(f"rvc_cli.py not found: {rvc_cli}")
+        core = os.path.join(rvc_root, "core.py")
+        if not os.path.isfile(core):
+            raise FileNotFoundError(f"core.py not found: {core}")
 
         os.makedirs(models_dir, exist_ok=True)
         if not training_prerequisites_ready(rvc_root, args.sample_rate):
@@ -258,7 +258,7 @@ def main() -> int:
             )
 
         rvc_root = prepare_workspace(rvc_root, os.path.abspath(args.workspace))
-        rvc_cli = os.path.join(rvc_root, "rvc_cli.py")
+        core = os.path.join(rvc_root, "core.py")
 
         recordings = prepare_dataset(dataset_path, os.path.join(rvc_root, "dataset"))
         if recordings == 0:
@@ -292,7 +292,7 @@ def main() -> int:
         code, logs = run_command(
             [
                 args.python_exe,
-                rvc_cli,
+                core,
                 "preprocess",
                 "--model_name",
                 model_name,
@@ -330,7 +330,7 @@ def main() -> int:
             return run_command(
                 [
                     args.python_exe,
-                    rvc_cli,
+                    core,
                     "extract",
                     "--model_name",
                     model_name,
@@ -391,7 +391,7 @@ def main() -> int:
         code, logs = run_command(
             [
                 args.python_exe,
-                rvc_cli,
+                core,
                 "train",
                 "--model_name",
                 model_name,
@@ -463,7 +463,7 @@ def main() -> int:
                 return run_command(
                     [
                         args.python_exe,
-                        rvc_cli,
+                        core,
                         "index",
                         "--model_name",
                         model_name,

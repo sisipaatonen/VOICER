@@ -5,7 +5,7 @@
 
 // Where VOICER keeps its files. The plugin and Model Maker both use this.
 //
-//   /Library/Application Support/VOICER/engine   Python, rvc-cli, base models
+//   /Library/Application Support/VOICER/engine   Python, Applio, base models
 //   /Library/Application Support/VOICER/voices   voices that ship with VOICER
 //   ~/Library/Application Support/VOICER         the user's voices, logs, renders
 //

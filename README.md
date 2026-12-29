@@ -84,5 +84,6 @@ the Developer ID Application and Installer certificates), `APPLE_CERTIFICATES_PA
 
 ## Licenses
 
-VOICER contains rvc-cli, which may not be used commercially. See
-[THIRD_PARTY.md](THIRD_PARTY.md).
+You can use VOICER for commercial work. The voice engine is
+[Applio](https://github.com/IAHispano/Applio), which has the MIT license.
+[THIRD_PARTY.md](THIRD_PARTY.md) lists everything VOICER contains.

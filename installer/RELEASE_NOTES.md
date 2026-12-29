@@ -14,5 +14,6 @@ Settings → Privacy & Security* and click **Open Anyway**.
 - New interface, with a large waveform display, Redo, Clear, and Copy log for bug reports.
 - Removing the plugin during a conversion no longer freezes the DAW.
 
-VOICER is free for non-commercial use. Please report problems under Issues, and paste what
+VOICER is free, and you can use it for commercial work. Make sure you have the right to use
+the recordings and voices you convert. Please report problems under Issues, and paste what
 **Copy log** gives you.

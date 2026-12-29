@@ -34,7 +34,7 @@ def default_train_bridge() -> str:
 def stop_with_app(cancel_file: str, workspace: str) -> None:
     """Stop training when the user cancels or Model Maker goes away.
 
-    rvc-cli starts several layers of child processes. They all share this
+    Applio starts several layers of child processes. They all share this
     script's process group, so one signal ends every one of them.
     """
     if os.getpgrp() != os.getpid():
@@ -56,7 +56,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dataset_path", required=True, help="Folder with source audio")
     parser.add_argument("--model_name", required=True, help="Output model name")
     parser.add_argument("--models_dir", required=True, help="Destination models directory")
-    parser.add_argument("--rvc_root", default=default_rvc_root(), help="rvc-cli repository root")
+    parser.add_argument("--rvc_root", default=default_rvc_root(), help="Installed Applio folder")
     parser.add_argument("--python_exe", default=sys.executable or "python3", help="Python executable")
     parser.add_argument("--sample_rate", type=int, choices=[32000, 40000, 48000], default=40000)
     parser.add_argument("--epochs", type=int, default=12, help="Quick profile training epochs")

@@ -1,7 +1,7 @@
 # Python packages for the bundled VOICER engine.
 #
-# This is rvc-cli's requirements.txt with everything VOICER never calls removed
-# (web UI, UVR, ONNX, TTS playback). Regenerate the lock files with
+# This is Applio's requirements.txt with everything VOICER never calls removed
+# (web UI, speech synthesis, effects). Regenerate the lock files with
 # engine/lock.sh after editing.
 numpy==1.26.4
 scipy==1.11.1
@@ -10,7 +10,6 @@ librosa==0.9.2
 soundfile==0.12.1
 soxr
 noisereduce
-pedalboard
 stftpitchshift
 resampy>=0.4
 
@@ -27,7 +26,6 @@ tensorboard
 tqdm
 requests>=2.31.0,<2.32.0
 beautifulsoup4
-edge-tts==6.1.9
 wget
 
 # librosa 0.9 still imports pkg_resources.
