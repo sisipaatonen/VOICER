@@ -1,43 +1,44 @@
 # VOICER
 
-Sing something, and VOICER plays it back in someone else's voice. It's an Audio Unit plugin
-for Mac, and it's free. Everything runs on your own computer, no internet needed.
+Voice conversion plugin. Audio Unit, macOS. Records the track, swaps the voice, plays the
+result back in sync. Runs locally. No cloud, no account. Free.
 
 ![VOICER](docs/voicer.png)
 
-## What you need
+## Requirements
 
-- A Mac with macOS 12 or later and 2 GB of free space
-- Logic Pro, GarageBand, or another DAW that runs Audio Units
+- macOS 12+, Apple Silicon or Intel
+- 2 GB disk
+- DAW with Audio Unit support
 
 ## Install
 
-1. Get the installer from [Releases](https://github.com/sisipaatonen/VOICER/releases).
-   Pick **Apple-Silicon** for M1 and later, or **Intel** for older Macs.
-2. Open it. If macOS blocks it, go to *System Settings → Privacy & Security* and click
-   **Open Anyway**.
-3. Restart your DAW and put **Voicer RVC** on a vocal track.
+1. Download `.pkg` from [Releases](https://github.com/sisipaatonen/VOICER/releases).
+   `Apple-Silicon` = M1 and later. `Intel` = the rest.
+2. Run it. If macOS blocks it: *System Settings → Privacy & Security → Open Anyway*.
+3. Restart DAW. Insert **Voicer RVC**.
 
 ## Use
 
-Pick a voice, press **Record**, hit play and sing. Stop, wait a moment, and play it again.
+1. **Voice**: pick one.
+2. **Record**, start playback, stop.
+3. Wait for conversion. Play.
 
-VOICER comes with one voice, STIG. It's fine for demos and memes, but not for music you
-release and sell. You can add any RVC voice (`.pth`) or train your own from recordings. Ask
-first if it's someone else's voice.
+One voice per instance. Reads RVC models (`.pth`). Trains new ones from recordings with the
+bundled Model Maker. Someone else's voice: get permission.
 
-Something broken? Press **Copy log** and paste it into a
-[new issue](https://github.com/sisipaatonen/VOICER/issues/new).
+STIG voice included. Demos and memes: yes. Music you release and sell: no.
 
-## Open source inside
+Bugs: **Copy log**, paste to [Issues](https://github.com/sisipaatonen/VOICER/issues/new).
 
-[Applio](https://github.com/IAHispano/Applio) does the voice conversion, and the plugin is
-built with [JUCE](https://github.com/juce-framework/JUCE). The rest is listed in
-[THIRD_PARTY.md](THIRD_PARTY.md).
+## Built with
 
-## Developers
+[Applio](https://github.com/IAHispano/Applio) (RVC), [PyTorch](https://pytorch.org),
+[JUCE](https://github.com/juce-framework/JUCE). Licenses: [THIRD_PARTY.md](THIRD_PARTY.md).
 
-You need the Xcode Command Line Tools, CMake and [uv](https://docs.astral.sh/uv/).
+## Build
+
+Needs Xcode Command Line Tools, CMake, [uv](https://docs.astral.sh/uv/).
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j8
